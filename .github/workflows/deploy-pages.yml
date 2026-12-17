@@ -45,7 +45,6 @@ jobs:
         run: python3 build_pages.py
 
       - name: （選配）同步發送每日推播通知
-        if: ${{ secrets.DISCORD_WEBHOOK_URL != '' || secrets.TELEGRAM_BOT_TOKEN != '' || secrets.LINE_CHANNEL_ACCESS_TOKEN != '' || secrets.SMTP_USER != '' }}
         env:
           AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -58,7 +57,12 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_TO: ${{ secrets.SMTP_TO }}
-        run: python3 run.py brief --mode auto --use-cache --push
+        run: |
+          if [ -n "$DISCORD_WEBHOOK_URL" ] || [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$LINE_CHANNEL_ACCESS_TOKEN" ] || [ -n "$SMTP_USER" ]; then
+            python3 run.py brief --mode auto --use-cache --push
+          else
+            echo "未設定推播通知 Secrets，略過推播步驟。"
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
