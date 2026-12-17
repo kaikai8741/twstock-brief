@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>台股晨報・盤後戰情｜TWStock Brief</title>
+  <meta name="description" content="每天 3 分鐘掌握台股大盤、三大法人籌碼、強弱類股、自選股雷達、美股風向與 MOPS 重大訊息。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231D3557'/%3E%3Cpath d='M7 22l6-7 5 4 7-9' fill='none' stroke='%23E55353' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script>
+    (function(){try{var t=localStorage.getItem("brief_theme")||"paper";if(t!=="paper")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();
+  </script>
+</head>
+<body>
+  <div id="loadingBar" class="loading-bar" aria-hidden="true"></div>
+
+  <!-- Sticky Editorial Masthead -->
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <nav class="market-nav" aria-label="市場分頁切換">
+          <a href="/" class="market-nav-link active">台股戰情室</a>
+          <a href="/us" class="market-nav-link">美股戰情室</a>
+        </nav>
+        <h1>台股每日重點戰情室</h1>
+        <div class="brand-meta">
+          <span id="tradingDateLabel">資料載入中…</span>
+          <span id="freshnessLabel"></span>
+        </div>
+      </div>
+
+      <div class="mode-switch" role="tablist" aria-label="日報模式切換">
+        <button id="modePremarketBtn" class="mode-btn" data-mode="premarket" role="tab">盤前早報</button>
+        <button id="modePostmarketBtn" class="mode-btn" data-mode="postmarket" role="tab">盤後總整理</button>
+      </div>
+
+      <div class="toolbar">
+        <select id="themeSelect" class="theme-select" aria-label="切換頁面主題" title="選擇頁面主題">
+          <option value="paper">主題：晨報淺色</option>
+          <option value="dark">主題：黑底白字</option>
+          <option value="slate">主題：柔和暗灰</option>
+        </select>
+        <button id="refreshBtn" class="btn" title="強制重新抓取最新市場資料 (快捷鍵 R)">重新整理</button>
+        <button id="copyMdBtn" class="btn" title="複製 Markdown 格式日報到剪貼簿">複製 Markdown</button>
+        <button id="exportHtmlBtn" class="btn" title="開啟可列印獨立 HTML 日報">列印版 HTML</button>
+        <button id="pushNowBtn" class="btn" title="將目前日報推播到已設定的通知管道">立即推播</button>
+        <button id="openSettingsBtn" class="btn btn-primary">設定與推播</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="briefingContainer" class="page-shell">
+    <div id="errorNotice" class="notice-bar" role="status"></div>
+
+    <!-- 1. 3-Minute Executive Summary -->
+    <section id="sec-summary" class="section-card summary-hero" aria-label="3分鐘重點解讀">
+      <div class="summary-top">
+        <div>
+          <div class="summary-kicker">
+            <span id="sentimentBadge" class="sentiment-tag sentiment-neutral">載入中</span>
+            <span id="summarySourceLabel">結構化智慧分析引擎</span>
+          </div>
+          <h2 id="summaryHeadline" class="summary-headline">正在整理今日台股重點資訊…</h2>
+        </div>
+        <div class="toolbar">
+          <button id="downloadMdBtn" class="btn btn-sm">下載 .md</button>
+        </div>
+      </div>
+
+      <div class="summary-grid">
+        <ul id="summaryBullets" class="summary-bullets"></ul>
+        <aside class="checklist-box">
+          <h3 class="checklist-title">今日速讀觀察清單</h3>
+          <ul id="summaryChecklist" class="checklist-list"></ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 2. Global & US Pre-Market Compass -->
+    <section id="sec-global" class="section-card" aria-label="美股與國際盤風向">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">美股與國際盤風向</h2>
+          <span class="section-sub">費半、那斯達克、台積電 ADR 與匯率連動</span>
+        </div>
+      </div>
+      <div id="globalGrid" class="global-strip"></div>
+      <div id="adrCallout" class="adr-callout" style="display:none;"></div>
+    </section>
+
+    <!-- 3. Taiwan Market Pulse & Breadth -->
+    <section id="sec-market" class="section-card" aria-label="台股大盤總覽">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">台股大盤總覽</h2>
+          <span id="marketDateSub" class="section-sub">證交所與櫃買中心每日統計</span>
+        </div>
+      </div>
+
+      <div class="market-kpi-grid">
+        <div class="metric-box">
+          <div class="metric-head"><span>加權指數 TAIEX</span><span id="taiexDate"></span></div>
+          <div class="metric-main">
+            <span id="taiexClose" class="metric-value">--</span>
+            <span id="taiexDelta" class="metric-delta">--</span>
+          </div>
+          <svg id="taiexSparkline" class="sparkline-svg" viewBox="0 0 220 36" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="metric-box">
+          <div class="metric-head"><span>櫃買指數 TPEx</span><span id="tpexDate"></span></div>
+          <div class="metric-main">
+            <span id="tpexClose" class="metric-value">--</span>
+            <span id="tpexDelta" class="metric-delta">--</span>
+          </div>
+          <svg id="tpexSparkline" class="sparkline-svg" viewBox="0 0 220 36" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="metric-box">
+          <div class="metric-head"><span>大盤成交金額</span><span id="volCompareLabel">近 5 日均量</span></div>
+          <div class="metric-main">
+            <span id="turnoverVal" class="metric-value">--</span>
+            <span id="turnoverSub" class="metric-delta flat">--</span>
+          </div>
+          <div id="turnoverBreakdown" class="section-sub">一般股票 / ETF 結構</div>
+        </div>
+
+        <div class="metric-box">
+          <div class="metric-head"><span>上市漲跌家數</span><span id="limitCounts">漲停 / 跌停</span></div>
+          <div class="breadth-bar" id="breadthBar">
+            <div id="breadthUpBar" class="breadth-up" style="width:33%"></div>
+            <div id="breadthFlatBar" class="breadth-flat" style="width:34%"></div>
+            <div id="breadthDownBar" class="breadth-down" style="width:33%"></div>
+          </div>
+          <div id="breadthLegend" class="breadth-legend">
+            <span>上漲 --</span>
+            <span>平盤 --</span>
+            <span>下跌 --</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. My Watchlist Radar -->
+    <section id="sec-watchlist" class="section-card" aria-label="自選股專區">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">自選股雷達</h2>
+          <span class="section-sub">一次掌握報價、法人進出與當日個股新聞重訊</span>
+        </div>
+
+        <form id="watchlistAddForm" class="watchlist-add-bar" autocomplete="off">
+          <div class="search-wrap">
+            <input id="stockSearchInput" class="input" type="text" placeholder="輸入代號或股名（如 2603、長榮）" />
+            <div id="stockAutocomplete" class="autocomplete-list"></div>
+          </div>
+          <input id="stockNoteInput" class="input" style="width:150px;" type="text" placeholder="備註（選填）" />
+          <button type="submit" class="btn btn-primary">加入追蹤</button>
+        </form>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table" id="watchlistTable">
+          <thead>
+            <tr>
+              <th>代號 / 名稱</th>
+              <th class="num">收盤價</th>
+              <th class="num">漲跌幅</th>
+              <th class="num">成交量(張)</th>
+              <th class="num">外資(張)</th>
+              <th class="num">投信(張)</th>
+              <th class="num">三大法人</th>
+              <th>相關新聞 / 重訊與備註</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="watchlistBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5. Institutional Chips & Margin Trading -->
+    <section id="sec-chips" class="section-card" aria-label="籌碼動向">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">籌碼動向：三大法人與融資融券</h2>
+          <span id="chipsDateSub" class="section-sub">單位：億元 / 個股張數</span>
+        </div>
+        <div class="tab-bar" id="chipTabs" role="tablist">
+          <button class="tab-btn active" data-tab="both_buy_top">土洋同買</button>
+          <button class="tab-btn" data-tab="foreign_buy_top">外資買超</button>
+          <button class="tab-btn" data-tab="foreign_sell_top">外資賣超</button>
+          <button class="tab-btn" data-tab="trust_buy_top">投信買超</button>
+        </div>
+      </div>
+
+      <div id="chipSummaryRow" class="chip-summary-row"></div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>代號 / 名稱</th>
+              <th class="num">收盤價</th>
+              <th class="num">漲跌幅</th>
+              <th class="num">外資(張)</th>
+              <th class="num">投信(張)</th>
+              <th class="num">自營商(張)</th>
+              <th class="num">三大合計(張)</th>
+              <th class="num">追蹤</th>
+            </tr>
+          </thead>
+          <tbody id="chipTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6. Sectors & Strong / Weak / Volume Movers -->
+    <section id="sec-movers" class="two-col" aria-label="類股強弱與強弱勢異動股">
+      <div class="section-card">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">類股強弱分布</h2>
+            <span class="section-sub">上市 37 大類股漲跌幅排行</span>
+          </div>
+        </div>
+        <div class="sector-columns">
+          <div>
+            <h3 class="sector-col-title up">強勢領漲類股</h3>
+            <div id="sectorsTop" class="sector-list"></div>
+          </div>
+          <div>
+            <h3 class="sector-col-title down">弱勢整理類股</h3>
+            <div id="sectorsBottom" class="sector-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">強弱勢與爆量焦點</h2>
+          </div>
+          <div class="tab-bar" id="moverTabs" role="tablist">
+            <button class="tab-btn active" data-tab="strong">漲停/強勢</button>
+            <button class="tab-btn" data-tab="weak">跌停/弱勢</button>
+            <button class="tab-btn" data-tab="hot_turnover">高成交值</button>
+            <button class="tab-btn" data-tab="volume_leaders">爆量排行</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>代號 / 名稱</th>
+                <th class="num">收盤</th>
+                <th class="num">漲跌幅</th>
+                <th class="num">成交量(張)</th>
+                <th class="num">成交值(億)</th>
+                <th class="num">法人(張)</th>
+                <th class="num">追蹤</th>
+              </tr>
+            </thead>
+            <tbody id="moverTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6b. Value Investing Screener Radar -->
+    <section id="sec-value" class="section-card" aria-label="價值投資選股雷達">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">價值投資選股雷達（四重估值 × 安全邊際）</h2>
+          <span id="valueMetaSub" class="section-sub">載入全市場財報與多重估值模型…</span>
+        </div>
+        <div class="feed-controls">
+          <div class="tab-bar" id="valueTabs" role="tablist">
+            <button class="tab-btn active" data-tab="buffett_picks">巴菲特核心</button>
+            <button class="tab-btn" data-tab="defensive_picks">葛拉漢高息</button>
+            <button class="tab-btn" data-tab="garp_picks">GARP 成長</button>
+            <button class="tab-btn" data-tab="moat_watchlist">護城河等回檔</button>
+            <button class="tab-btn" data-tab="cyclical_boom_watch">循環高峰警示</button>
+          </div>
+          <button id="exportValueMdBtn" class="btn btn-sm">匯出估值報告 .md</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>代號 / 名稱</th>
+              <th>產業</th>
+              <th class="num">現價</th>
+              <th class="num">綜合內在價</th>
+              <th class="num">安全邊際</th>
+              <th class="num">PE / PB</th>
+              <th class="num">殖利率</th>
+              <th class="num">ROE</th>
+              <th class="num">累計營收</th>
+              <th class="num">總分(Q/V)</th>
+              <th class="num">追蹤</th>
+            </tr>
+          </thead>
+          <tbody id="valueTableBody">
+            <tr><td colspan="11" class="empty-state">正在計算全市場上市股票安全邊際…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6c. 5-Day Chip Money-Flow & Value Confluence Screener -->
+    <section id="sec-chip-screen" class="section-card" aria-label="籌碼資金流向與價值共振選股">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">籌碼資金流向選股（近 5 日法人流向 × 價值共振）</h2>
+          <span id="chipScreenMetaSub" class="section-sub">載入近 5 個交易日三大法人與個股資券明細…</span>
+        </div>
+        <div class="feed-controls">
+          <div class="tab-bar" id="chipScreenTabs" role="tablist">
+            <button class="tab-btn active" data-tab="value_chip_confluence">價值×籌碼共振</button>
+            <button class="tab-btn" data-tab="both_buy_5d">土洋合擊(5日)</button>
+            <button class="tab-btn" data-tab="trust_streak_picks">投信連買認養</button>
+            <button class="tab-btn" data-tab="smart_money_accumulation">法人買・散戶賣</button>
+            <button class="tab-btn" data-tab="foreign_inflow_5d">外資大額流入</button>
+          </div>
+          <button id="exportChipMdBtn" class="btn btn-sm">匯出籌碼報告 .md</button>
+        </div>
+      </div>
+
+      <div class="sector-columns" style="margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line-hairline);">
+        <div>
+          <h3 class="sector-col-title up">近 5 日法人淨流入前段產業（億元）</h3>
+          <div id="chipFlowInTop" class="sector-list"></div>
+        </div>
+        <div>
+          <h3 class="sector-col-title down">近 5 日法人淨流出前段產業（億元）</h3>
+          <div id="chipFlowOutTop" class="sector-list"></div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead id="chipScreenHead">
+            <tr>
+              <th>代號 / 名稱</th>
+              <th>產業</th>
+              <th class="num">現價</th>
+              <th class="num">內在價(折價)</th>
+              <th class="num">5日外資(億)</th>
+              <th class="num">5日投信(億)</th>
+              <th class="num">5日合計(億)</th>
+              <th class="num">連買 / 主導</th>
+              <th class="num">融資增減</th>
+              <th class="num">評分</th>
+              <th>籌碼訊號</th>
+              <th class="num">追蹤</th>
+            </tr>
+          </thead>
+          <tbody id="chipScreenBody">
+            <tr><td colspan="12" class="empty-state">正在彙整近 5 日法人連買、資券變化與價值安全邊際…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 7. Curated News & MOPS Material Announcements -->
+    <section id="sec-news" class="section-card" aria-label="重點新聞與重大訊息">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">重點新聞與 MOPS 重大訊息</h2>
+          <span id="newsCountSub" class="section-sub">自動去重分類，標記自選股相關</span>
+        </div>
+
+        <div class="feed-controls">
+          <div class="tab-bar" id="newsTabs" role="tablist">
+            <button class="tab-btn active" data-tab="all">全部新聞</button>
+            <button class="tab-btn" data-tab="watchlist">自選相關</button>
+            <button class="tab-btn" data-tab="tw">台股焦點</button>
+            <button class="tab-btn" data-tab="us">美股財經</button>
+            <button class="tab-btn" data-tab="mops">MOPS 重訊</button>
+          </div>
+          <input id="newsSearchInput" class="input feed-search" type="search" placeholder="篩選關鍵字（快捷鍵 /）" />
+        </div>
+      </div>
+
+      <div id="newsFeedList" class="feed-list"></div>
+    </section>
+  </main>
+
+  <!-- Settings & Push Notification Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+  <aside id="settingsDrawer" class="drawer" aria-label="系統設定與推播通知">
+    <div class="drawer-header">
+      <h2>設定：AI 摘要、推播與排程</h2>
+      <button id="closeSettingsBtn" class="btn btn-ghost">關閉</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="form-section">
+        <h3>1. AI 重點解讀（選配）</h3>
+        <p class="helper-text">未設定 API Key 時仍會使用免費內建的結構化分析引擎；設定後可自動將新聞與籌碼濃縮為研究員口吻解讀。</p>
+        <div class="field">
+          <label for="aiProvider">AI 模型供應商</label>
+          <select id="aiProvider" class="input">
+            <option value="none">不使用外部 AI（免費內建引擎）</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI / 相容 API</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="geminiApiKey">Gemini API Key</label>
+            <input id="geminiApiKey" class="input" type="password" placeholder="AIza..." />
+          </div>
+          <div class="field">
+            <label for="geminiModel">Gemini 模型</label>
+            <input id="geminiModel" class="input" type="text" placeholder="gemini-2.5-flash" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="openaiApiKey">OpenAI API Key</label>
+            <input id="openaiApiKey" class="input" type="password" placeholder="sk-..." />
+          </div>
+          <div class="field">
+            <label for="openaiModel">OpenAI 模型</label>
+            <input id="openaiModel" class="input" type="text" placeholder="gpt-4o-mini" />
+          </div>
+        </div>
+      </div>
+
+      <div class="form-section">
+        <h3>2. 推播通知管道（選配）</h3>
+        <p class="helper-text">填入任一管道即可一鍵發送或配合排程每日自動推播。</p>
+        <div class="field">
+          <label for="discordWebhook">Discord Webhook URL</label>
+          <input id="discordWebhook" class="input" type="password" placeholder="https://discord.com/api/webhooks/..." />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="telegramToken">Telegram Bot Token</label>
+            <input id="telegramToken" class="input" type="password" placeholder="123456:ABC..." />
+          </div>
+          <div class="field">
+            <label for="telegramChatId">Telegram Chat ID</label>
+            <input id="telegramChatId" class="input" type="text" placeholder="987654321" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="lineToken">LINE Channel Access Token</label>
+            <input id="lineToken" class="input" type="password" placeholder="LINE Bot Token" />
+          </div>
+          <div class="field">
+            <label for="lineUserId">LINE User / Group ID</label>
+            <input id="lineUserId" class="input" type="text" placeholder="Uxxxxxxxx..." />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="smtpUser">Email 寄件帳號 (SMTP)</label>
+            <input id="smtpUser" class="input" type="email" placeholder="you@gmail.com" />
+          </div>
+          <div class="field">
+            <label for="smtpPassword">SMTP 應用程式密碼</label>
+            <input id="smtpPassword" class="input" type="password" placeholder="App Password" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="smtpTo">收件人 Email</label>
+            <input id="smtpTo" class="input" type="email" placeholder="target@example.com" />
+          </div>
+          <div class="field">
+            <label for="smtpHost">SMTP 伺服器</label>
+            <input id="smtpHost" class="input" type="text" placeholder="smtp.gmail.com" />
+          </div>
+        </div>
+      </div>
+
+      <div class="form-section">
+        <h3>3. 平日自動排程（台北時間 UTC+8）</h3>
+        <label class="checkbox-row">
+          <input id="schedEnabled" type="checkbox" />
+          <span>啟用週一至週五定時更新並自動存檔推播</span>
+        </label>
+        <div class="field-row">
+          <div class="field">
+            <label for="schedPreTime">盤前早報時間</label>
+            <input id="schedPreTime" class="input mono" type="time" value="08:15" />
+          </div>
+          <div class="field">
+            <label for="schedPostTime">盤後總整理時間</label>
+            <input id="schedPostTime" class="input mono" type="time" value="15:30" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input id="schedPush" type="checkbox" checked />
+          <span>排程完成時同步發送推播通知</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="drawer-footer">
+      <button id="testPushBtn" class="btn">測試發送推播</button>
+      <button id="saveSettingsBtn" class="btn btn-primary">儲存設定</button>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

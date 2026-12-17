@@ -1,0 +1,591 @@
+/* ==========================================================================
+   US Stock Brief — Dedicated Interactive Frontend Controller (/us)
+   ========================================================================== */
+
+const usState = {
+  mode: "auto",
+  briefing: null,
+  valueScreen: null,
+  activeMoverTab: "mega_tech",
+  activeValueTab: "buffett_picks",
+  activeNewsTab: "all",
+  newsQuery: "",
+  watchlistCodes: new Set(),
+  searchTimer: null,
+  selectedSuggestionName: "",
+  usColorMode: true, // true = Green Up / Red Down; false = Taiwan Red Up / Green Down
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg, duration = 2600) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove("show"), duration);
+}
+
+function setLoading(flag) {
+  $("loadingBar").classList.toggle("active", flag);
+  $("usRefreshBtn").disabled = flag;
+}
+
+function clsSign(v) {
+  if (v > 0) return "up";
+  if (v < 0) return "down";
+  return "flat";
+}
+
+function fmtNum(v, d = 2) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return "--";
+  return Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function fmtSigned(v, d = 2, suffix = "") {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return "--";
+  const n = Number(v);
+  return `${n > 0 ? "+" : ""}${fmtNum(n, d)}${suffix}`;
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderSparkline(points, trend) {
+  if (!points || points.length < 2) return "";
+  const w = 220, h = 34, pad = 3;
+  const min = Math.min(...points), max = Math.max(...points), span = max - min || 1;
+  const coords = points.map((v, i) => {
+    const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const stroke = trend > 0 ? "var(--up)" : trend < 0 ? "var(--down)" : "var(--ink-muted)";
+  const fill = trend > 0 ? "var(--up-soft)" : trend < 0 ? "var(--down-soft)" : "rgba(0,0,0,0.05)";
+  return `
+    <svg class="sparkline-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <polygon points="${pad},${h} ${coords.join(" ")} ${w - pad},${h}" fill="${fill}"></polygon>
+      <polyline points="${coords.join(" ")}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+    </svg>`;
+}
+
+function applyColorScheme(isUsColors) {
+  usState.usColorMode = isUsColors;
+  document.body.classList.toggle("us-colors", isUsColors);
+  $("colorToggleBtn").textContent = isUsColors ? "美股綠漲紅跌" : "台股紅漲綠跌";
+  try {
+    localStorage.setItem("us_color_mode", isUsColors ? "us" : "tw");
+  } catch {}
+}
+
+function applyUsModeOrder(mode) {
+  const container = $("usBriefingContainer");
+  const order =
+    mode === "premarket"
+      ? ["usErrorNotice", "us-sec-summary", "us-sec-macro", "us-sec-indices", "us-sec-watchlist", "us-sec-news", "us-sec-value", "us-sec-movers"]
+      : ["usErrorNotice", "us-sec-summary", "us-sec-indices", "us-sec-macro", "us-sec-watchlist", "us-sec-value", "us-sec-movers", "us-sec-news"];
+  for (const id of order) {
+    const node = $(id);
+    if (node) container.appendChild(node);
+  }
+  $("usModePremarketBtn").classList.toggle("active", mode === "premarket");
+  $("usModePostmarketBtn").classList.toggle("active", mode === "postmarket");
+}
+
+function renderUsMeta(meta) {
+  $("usTradingDateLabel").textContent = `美東交易日 ${meta.trading_date} · ${meta.mode_label}`;
+  $("usFreshnessLabel").textContent = `更新 ${meta.fetched_at_ny} (${meta.from_cache ? "快取" : "即時"})`;
+  const errs = Object.keys(meta.source_errors || {});
+  const notice = $("usErrorNotice");
+  if (errs.length) {
+    notice.textContent = `部分美股資料暫時逾時，已顯示其餘即時數據（${errs.join(", ")}）`;
+    notice.classList.add("visible");
+  } else {
+    notice.classList.remove("visible");
+  }
+}
+
+function renderUsSummary(summary) {
+  const badge = $("usSentimentBadge");
+  badge.textContent = `定調：${summary.sentiment}`;
+  badge.className = "sentiment-tag " + (
+    summary.sentiment === "偏多" ? "sentiment-bull"
+      : summary.sentiment === "偏空" ? "sentiment-bear"
+        : "sentiment-neutral"
+  );
+  $("usSummarySourceLabel").textContent = summary.source_label;
+  $("usSummaryHeadline").textContent = summary.headline;
+  $("usSummaryBullets").innerHTML = (summary.bullets || [])
+    .map((b) => `<li><span class="bullet-topic">${escapeHtml(b.topic)}</span><span>${escapeHtml(b.text)}</span></li>`)
+    .join("");
+  $("usSummaryChecklist").innerHTML = (summary.checklist || [])
+    .map((c) => `<li><span class="check-dot">▸</span><span>${escapeHtml(c)}</span></li>`)
+    .join("");
+}
+
+function renderUsIndices(indices) {
+  $("usIndicesGrid").innerHTML = (indices || [])
+    .map(
+      (x) => `
+      <div class="metric-box">
+        <div class="metric-head"><span>${escapeHtml(x.label)}</span><span class="mono">${escapeHtml(x.short)}</span></div>
+        <div class="metric-main">
+          <span class="metric-value ${clsSign(x.change_pct)}" style="font-size:21px;">${fmtNum(x.price, 2)}</span>
+          <span class="metric-delta ${clsSign(x.change_pct)}">${fmtSigned(x.change_pct, 2, "%")}</span>
+        </div>
+        ${renderSparkline(x.sparkline, x.change_pct)}
+      </div>`
+    )
+    .join("");
+}
+
+function renderUsMacro(macro) {
+  $("usMacroGrid").innerHTML = (macro || [])
+    .map((m) => {
+      const dec = m.short === "USD/TWD" ? 3 : 2;
+      const cls = m.category === "sentiment" || m.category === "rate" ? "flat" : clsSign(m.change_pct);
+      return `
+        <div class="ticker-tile">
+          <div class="ticker-name">
+            <span>${escapeHtml(m.label)}</span>
+            <span class="mono">${escapeHtml(m.short)}</span>
+          </div>
+          <div class="ticker-price">${fmtNum(m.price, dec)}${m.unit === "%" ? "%" : ""}</div>
+          <div class="ticker-pct ${cls}">${fmtSigned(m.change_pct, 2, "%")}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+function renderUsSectors(sectors) {
+  const top = sectors.top || [];
+  const bottom = sectors.bottom || [];
+  const maxAbs = Math.max(0.5, ...top.map((s) => Math.abs(s.change_pct)), ...bottom.map((s) => Math.abs(s.change_pct)));
+  const renderCol = (items) =>
+    items
+      .map((s) => {
+        const w = Math.min(100, (Math.abs(s.change_pct) / maxAbs) * 100);
+        const fillCls = s.change_pct >= 0 ? "sector-fill-up" : "sector-fill-down";
+        return `
+          <div class="sector-row">
+            <span class="sector-name" title="${escapeHtml(s.en)}"><strong class="mono">${escapeHtml(s.symbol)}</strong> ${escapeHtml(s.name)}</span>
+            <div class="sector-track"><div class="${fillCls}" style="width:${w.toFixed(1)}%"></div></div>
+            <span class="num ${clsSign(s.change_pct)}" style="text-align:right;font-weight:600;">${fmtSigned(s.change_pct, 2, "%")}</span>
+          </div>`;
+      })
+      .join("");
+  $("usSectorsTop").innerHTML = renderCol(top);
+  $("usSectorsBottom").innerHTML = renderCol(bottom);
+}
+
+function renderUsWatchlist(watchlist) {
+  usState.watchlistCodes = new Set((watchlist || []).map((w) => w.code));
+  const tbody = $("usWatchlistBody");
+  if (!watchlist || !watchlist.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">尚未加入任何美股自選標的，請在右上方搜尋新增。</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = watchlist
+    .map((w) => {
+      const links = (w.news || [])
+        .map((n) => `<a class="mini-link" href="${escapeHtml(n.url)}" target="_blank" rel="noopener"><span class="badge badge-tag">新聞</span> ${escapeHtml(n.title)}</a>`)
+        .join("");
+      const posTxt = w.pos_52w !== null && w.pos_52w !== undefined ? `52W ${w.pos_52w}%` : "--";
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(w.code)}</span>
+              <span class="stock-name">${escapeHtml(w.name)}</span>
+            </div>
+          </td>
+          <td class="num ${clsSign(w.change_pct)}">${w.found ? "$" + fmtNum(w.price, 2) : "--"}</td>
+          <td class="num ${clsSign(w.change_pct)}" style="font-weight:600;">${w.found ? fmtSigned(w.change_pct, 2, "%") : "--"}</td>
+          <td class="num">${w.pe ? fmtNum(w.pe, 1) : "--"} / ${w.forward_pe ? fmtNum(w.forward_pe, 1) : "--"}</td>
+          <td class="num">${w.dividend_yield ? fmtNum(w.dividend_yield, 2) + "%" : "--"}</td>
+          <td class="num">${w.market_cap_b ? "$" + fmtNum(w.market_cap_b, 0) + "B" : "--"}</td>
+          <td class="num"><span class="mono">${w.volume_ratio ? w.volume_ratio.toFixed(1) + "x" : "--"}</span> · <span class="section-sub">${posTxt}</span></td>
+          <td>
+            ${w.note ? `<div class="section-sub">${escapeHtml(w.note)}</div>` : ""}
+            ${links ? `<div class="watchlist-sub-alerts">${links}</div>` : (!w.note ? `<span class="section-sub">—</span>` : "")}
+          </td>
+          <td class="num"><button class="btn btn-ghost btn-sm" data-us-remove="${escapeHtml(w.code)}">移除</button></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function renderUsMovers() {
+  if (!usState.briefing) return;
+  const rows = usState.briefing.movers[usState.activeMoverTab] || [];
+  const tbody = $("usMoverTableBody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">尚無資料</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((r) => {
+      const watched = usState.watchlistCodes.has(r.symbol);
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(r.symbol)}</span>
+              <span class="stock-name">${escapeHtml(String(r.name).slice(0, 18))}</span>
+            </div>
+          </td>
+          <td class="num">$${fmtNum(r.price, 2)}</td>
+          <td class="num ${clsSign(r.change_pct)}" style="font-weight:600;">${fmtSigned(r.change_pct, 2, "%")}</td>
+          <td class="num ${r.volume_ratio >= 1.3 ? "up" : ""}">${r.volume_ratio ? r.volume_ratio.toFixed(2) + "x" : "--"}</td>
+          <td class="num">${r.pe ? fmtNum(r.pe, 1) : "--"}</td>
+          <td class="num">$${fmtNum(r.market_cap_b, 0)}B</td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-us-add="${escapeHtml(r.symbol)}" data-us-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+"}
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function renderUsValueTable() {
+  const data = usState.valueScreen;
+  const tbody = $("usValueTableBody");
+  if (!data) return;
+  const meta = data.meta || {};
+  $("usValueMetaSub").textContent = `掃描 ${meta.universe_scanned || 0} 檔標普藍籌 → 排雷通過 ${meta.passed_quality_filter || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 10}%）`;
+  const rows = data[usState.activeValueTab] || [];
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-state">此分類目前無符合條件標的</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((x) => {
+      const v = x.valuations || {};
+      const s = x.scores || {};
+      const watched = usState.watchlistCodes.has(x.symbol);
+      const rg = x.revenue_growth_pct !== null && x.revenue_growth_pct !== undefined ? fmtSigned(x.revenue_growth_pct, 1, "%") : "--";
+      const fcfy = x.fcf_yield_pct ? fmtNum(x.fcf_yield_pct, 1) + "%" : "--";
+      const tooltip = `PE估 $${fmtNum(v.v_pe, 1)} / FCF估 ${v.v_fcf ? "$" + fmtNum(v.v_fcf, 1) : "--"} / 資產估 ${v.v_asset ? "$" + fmtNum(v.v_asset, 1) : "--"} / 華爾街錨 ${v.v_anchor ? "$" + fmtNum(v.v_anchor, 1) : "--"}`;
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(x.symbol)}</span>
+              <span class="stock-name">${escapeHtml(String(x.name).slice(0, 18))}</span>
+            </div>
+          </td>
+          <td><span class="section-sub">${escapeHtml(x.sector)}</span></td>
+          <td class="num">$${fmtNum(x.price, 2)}</td>
+          <td class="num" style="font-weight:700;" title="${escapeHtml(tooltip)}">$${fmtNum(v.intrinsic_value, 2)}</td>
+          <td class="num ${v.margin_of_safety_pct >= 10 ? "up" : "flat"}" style="font-weight:700;">${fmtNum(v.margin_of_safety_pct, 1)}%</td>
+          <td class="num">${fmtNum(x.pe, 1)} / ${fmtNum(x.forward_pe, 1)}</td>
+          <td class="num">${fmtNum(x.dividend_yield, 2)}%</td>
+          <td class="num">${fmtNum(x.roe_pct, 1)}%</td>
+          <td class="num ${clsSign(x.revenue_growth_pct || 0)}">${rg}</td>
+          <td class="num">${fcfy}</td>
+          <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-us-add="${escapeHtml(x.symbol)}" data-us-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+ 追蹤"}
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function renderUsNews() {
+  if (!usState.briefing) return;
+  let items = usState.briefing.news.all_news || [];
+  const tab = usState.activeNewsTab;
+  if (tab === "watchlist") items = items.filter((n) => n.is_watchlist);
+  else if (tab === "ai") items = items.filter((n) => (n.tags || []).includes("AI/半導體"));
+  else if (tab === "macro") items = items.filter((n) => (n.tags || []).includes("總經/央行"));
+
+  const q = usState.newsQuery.trim().toLowerCase();
+  if (q) {
+    items = items.filter((n) => `${n.title} ${n.summary} ${(n.tags || []).join(" ")}`.toLowerCase().includes(q));
+  }
+  $("usNewsCountSub").textContent = `顯示 ${items.length} 則新聞（美股自選相關 ${usState.briefing.news.watchlist_count} 則）`;
+  const box = $("usNewsFeedList");
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-state">目前無符合條件的美股新聞</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map(
+      (n) => `
+      <article class="feed-item">
+        <div>
+          <a class="feed-title" href="${escapeHtml(n.url)}" target="_blank" rel="noopener">${escapeHtml(n.title)}</a>
+          ${n.summary ? `<p class="feed-summary">${escapeHtml(n.summary)}</p>` : ""}
+          <div class="feed-meta">
+            ${n.is_watchlist ? `<span class="badge badge-watch">自選相關</span>` : ""}
+            ${(n.tags || []).map((t) => `<span class="badge badge-tag">${escapeHtml(t)}</span>`).join("")}
+            <span>${escapeHtml(n.source)}</span>
+            <span>${escapeHtml(n.published_at)}</span>
+          </div>
+        </div>
+      </article>`
+    )
+    .join("");
+}
+
+async function loadUsBriefing({ mode = usState.mode, refresh = false } = {}) {
+  setLoading(true);
+  try {
+    let data;
+    if (window.STATIC_MODE) {
+      const targetMode = mode === "premarket" ? "premarket" : "postmarket";
+      const res = await fetch(`./data/us_${targetMode}.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    } else {
+      const res = await fetch(`/api/us/briefing?mode=${encodeURIComponent(mode)}&refresh=${refresh ? "true" : "false"}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    }
+    usState.briefing = data;
+    usState.mode = data.meta.mode;
+    applyUsModeOrder(usState.mode);
+    renderUsMeta(data.meta);
+    renderUsSummary(data.summary);
+    renderUsIndices(data.market.indices);
+    renderUsMacro(data.macro);
+    renderUsSectors(data.market.sectors);
+    renderUsWatchlist(data.watchlist);
+    renderUsMovers();
+    renderUsNews();
+    if (usState.valueScreen) renderUsValueTable();
+    if (refresh) showToast(window.STATIC_MODE ? "靜態網頁版每日由 GitHub Actions 定時自動更新" : "已更新最新美股行情與新聞");
+  } catch (err) {
+    showToast(`美股資料載入失敗：${err.message}`, 3500);
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function loadUsValueScreen(refresh = false) {
+  try {
+    const url = window.STATIC_MODE ? "./data/us_value.json" : `/api/us/value-screen?refresh=${refresh ? "true" : "false"}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    usState.valueScreen = await res.json();
+    renderUsValueTable();
+  } catch (err) {
+    $("usValueMetaSub").textContent = `美股價值選股載入失敗：${err.message}`;
+  }
+}
+
+async function addUsWatchlist(code, name = "", note = "") {
+  const sym = code.trim().toUpperCase();
+  if (!sym) return;
+  try {
+    const res = await fetch("/api/us/watchlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: sym, name, note }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`已將 ${sym} 加入美股自選股`);
+    await loadUsBriefing({ mode: usState.mode, refresh: false });
+  } catch (err) {
+    showToast(`加入失敗：${err.message}`);
+  }
+}
+
+async function removeUsWatchlist(code) {
+  try {
+    const res = await fetch(`/api/us/watchlist/${encodeURIComponent(code)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`已移除美股自選 ${code}`);
+    await loadUsBriefing({ mode: usState.mode, refresh: false });
+  } catch (err) {
+    showToast(`移除失敗：${err.message}`);
+  }
+}
+
+async function queryUsAutocomplete(q) {
+  const box = $("usStockAutocomplete");
+  if (!q.trim()) {
+    box.classList.remove("open");
+    return;
+  }
+  try {
+    const res = await fetch(`/api/us/stocks/search?q=${encodeURIComponent(q.trim())}`);
+    const data = await res.json();
+    const list = data.results || [];
+    if (!list.length) {
+      box.classList.remove("open");
+      return;
+    }
+    box.innerHTML = list
+      .map(
+        (s) => `
+        <div class="autocomplete-item" data-us-ac-code="${escapeHtml(s.code)}" data-us-ac-name="${escapeHtml(s.name)}">
+          <span><strong class="mono">${escapeHtml(s.code)}</strong> ${escapeHtml(String(s.name).slice(0, 26))}</span>
+          <span class="badge">${escapeHtml(s.exchange)}</span>
+        </div>`
+      )
+      .join("");
+    box.classList.add("open");
+  } catch {
+    box.classList.remove("open");
+  }
+}
+
+function bindUsEvents() {
+  $("usModePremarketBtn").addEventListener("click", () => loadUsBriefing({ mode: "premarket", refresh: false }));
+  $("usModePostmarketBtn").addEventListener("click", () => loadUsBriefing({ mode: "postmarket", refresh: false }));
+  $("usRefreshBtn").addEventListener("click", () => {
+    loadUsBriefing({ mode: usState.mode, refresh: true });
+    loadUsValueScreen(true);
+  });
+  $("colorToggleBtn").addEventListener("click", () => applyColorScheme(!usState.usColorMode));
+  $("usCopyMdBtn").addEventListener("click", async () => {
+    try {
+      const text = await (await fetch(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}`)).text();
+      await navigator.clipboard.writeText(text);
+      showToast("已複製美股 Markdown 日報");
+    } catch {
+      window.open(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}`, "_blank");
+    }
+  });
+  $("usDownloadMdBtn").addEventListener("click", async () => {
+    const text = await (await fetch(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}&save=true`)).text();
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `usstock_${usState.briefing?.meta?.trading_date || "today"}_${usState.mode}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("已下載美股 Markdown 日報");
+  });
+  $("usExportHtmlBtn").addEventListener("click", () => {
+    window.open(`/api/us/export/html?mode=${encodeURIComponent(usState.mode)}&save=true`, "_blank");
+  });
+  $("usExportValueMdBtn").addEventListener("click", () => {
+    window.open("/api/us/export/value-markdown?save=true", "_blank");
+  });
+
+  $("usMoverTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("usMoverTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    usState.activeMoverTab = btn.dataset.tab;
+    renderUsMovers();
+  });
+
+  $("usValueTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("usValueTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    usState.activeValueTab = btn.dataset.tab;
+    renderUsValueTable();
+  });
+
+  $("usNewsTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("usNewsTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    usState.activeNewsTab = btn.dataset.tab;
+    renderUsNews();
+  });
+
+  $("usNewsSearchInput").addEventListener("input", (e) => {
+    usState.newsQuery = e.target.value;
+    renderUsNews();
+  });
+
+  $("usStockSearchInput").addEventListener("input", (e) => {
+    usState.selectedSuggestionName = "";
+    clearTimeout(usState.searchTimer);
+    usState.searchTimer = setTimeout(() => queryUsAutocomplete(e.target.value), 200);
+  });
+
+  $("usStockAutocomplete").addEventListener("click", (e) => {
+    const item = e.target.closest(".autocomplete-item");
+    if (!item) return;
+    $("usStockSearchInput").value = item.dataset.usAcCode;
+    usState.selectedSuggestionName = item.dataset.usAcName;
+    $("usStockAutocomplete").classList.remove("open");
+    $("usStockNoteInput").focus();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search-wrap")) $("usStockAutocomplete").classList.remove("open");
+    const rem = e.target.closest("[data-us-remove]");
+    if (rem) return removeUsWatchlist(rem.dataset.usRemove);
+    const add = e.target.closest("[data-us-add]");
+    if (add && !add.disabled) return addUsWatchlist(add.dataset.usAdd, add.dataset.usName || "");
+  });
+
+  $("usWatchlistAddForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = $("usStockSearchInput").value.trim();
+    if (!raw) return;
+    addUsWatchlist(raw.split(/\s+/)[0], usState.selectedSuggestionName, $("usStockNoteInput").value.trim());
+    $("usStockSearchInput").value = "";
+    $("usStockNoteInput").value = "";
+    usState.selectedSuggestionName = "";
+    $("usStockAutocomplete").classList.remove("open");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      $("usNewsSearchInput").focus();
+    } else if (e.key.toLowerCase() === "r") {
+      loadUsBriefing({ mode: usState.mode, refresh: true });
+    }
+  });
+}
+
+function applyPageTheme(theme) {
+  const valid = ["paper", "dark", "slate"].includes(theme) ? theme : "paper";
+  if (valid === "paper") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", valid);
+  }
+  const sel = $("themeSelect");
+  if (sel) sel.value = valid;
+  try {
+    localStorage.setItem("brief_theme", valid);
+  } catch {}
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  try {
+    applyPageTheme(localStorage.getItem("brief_theme") || "paper");
+  } catch {
+    applyPageTheme("paper");
+  }
+  $("themeSelect")?.addEventListener("change", (e) => {
+    applyPageTheme(e.target.value);
+    const label = e.target.options[e.target.selectedIndex]?.text || "";
+    showToast(`已切換為${label}`);
+  });
+  try {
+    const saved = localStorage.getItem("us_color_mode");
+    applyColorScheme(saved !== "tw");
+  } catch {
+    applyColorScheme(true);
+  }
+  bindUsEvents();
+  loadUsBriefing({ mode: "auto", refresh: false });
+  loadUsValueScreen(false);
+});

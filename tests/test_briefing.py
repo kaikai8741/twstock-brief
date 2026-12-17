@@ -1,0 +1,375 @@
+"""Unit and API tests for TWStock Brief."""
+from __future__ import annotations
+
+import asyncio
+import unittest
+from datetime import datetime
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from app.config import get_public_settings, mask_secret
+from app.fetchers.http_client import parse_breadth_cell, parse_float, roc_to_iso
+from app.services.ai_summary import build_rule_based_summary, generate_executive_summary
+from app.services.briefing import _build_chip_rankings, _build_movers, detect_default_mode
+from app.services.formatter import format_html_report, format_markdown_report, format_push_message
+
+TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+
+
+def _sample_briefing() -> dict:
+    return {
+        "meta": {
+            "mode": "postmarket",
+            "mode_label": "盤後總整理",
+            "trading_date": "2026-12-14",
+            "generated_at": "2026-12-14 15:30",
+            "fetched_at": "2026-12-14 15:30:00",
+            "from_cache": False,
+            "source_errors": {},
+            "stock_universe_count": 1000,
+        },
+        "market": {
+            "taiex": {"name": "加權指數", "close": 37028.17, "change": 213.78, "change_pct": 0.58, "date": "2026-12-14"},
+            "taiex_history": [{"date": "2026-12-14", "close": 37028.17, "trade_value_yi": 6365.0}],
+            "tpex": {"name": "櫃買指數", "close": 317.46, "change": 2.15, "change_pct": 0.68, "date": "2026-12-14"},
+            "tpex_history": [],
+            "breadth": {
+                "stocks_up": 520,
+                "stocks_limit_up": 14,
+                "stocks_down": 380,
+                "stocks_limit_down": 2,
+                "stocks_flat": 80,
+                "total_turnover_yi": 6365.0,
+                "stock_turnover_yi": 5636.8,
+                "etf_turnover_yi": 728.2,
+            },
+            "avg_5d_turnover_yi": 5800.0,
+            "sectors": {
+                "top": [{"name": "半導體", "full_name": "半導體類指數", "change_pct": 1.85}],
+                "bottom": [{"name": "塑膠化工", "full_name": "塑膠化工類指數", "change_pct": -2.1}],
+                "all": [],
+            },
+        },
+        "chips": {
+            "institutional": {
+                "date": "2026-12-14",
+                "foreign_yi": 249.07,
+                "trust_yi": -20.83,
+                "dealer_self_yi": -3.56,
+                "dealer_hedge_yi": 5.10,
+                "dealer_total_yi": 1.54,
+                "total_yi": 229.79,
+            },
+            "margin": {
+                "date": "2026-12-14",
+                "margin_balance_yi": 4196.54,
+                "margin_change_yi": -41.7,
+                "short_lots": 215368,
+                "short_lots_change": 12233,
+            },
+            "foreign_buy_top": [
+                {"code": "2330", "name": "台積電", "close": 1100.0, "change_pct": 1.85, "foreign_lots": 12000, "trust_lots": 800, "dealer_lots": 200, "total_lots": 13000}
+            ],
+            "foreign_sell_top": [],
+            "trust_buy_top": [],
+            "both_buy_top": [
+                {"code": "2330", "name": "台積電", "close": 1100.0, "change_pct": 1.85, "foreign_lots": 12000, "trust_lots": 800, "dealer_lots": 200, "total_lots": 13000}
+            ],
+        },
+        "movers": {
+            "strong": [
+                {"code": "2330", "name": "台積電", "close": 1100.0, "change_pct": 1.85, "volume_lots": 35000, "trade_value_yi": 385.0, "inst_total_lots": 13000, "is_limit_up": False, "is_limit_down": False}
+            ],
+            "weak": [],
+            "hot_turnover": [],
+            "volume_leaders": [],
+        },
+        "watchlist": [
+            {
+                "code": "2330",
+                "name": "台積電",
+                "note": "權值龍頭",
+                "market": "TWSE",
+                "close": 1100.0,
+                "change": 20.0,
+                "change_pct": 1.85,
+                "volume_lots": 35000,
+                "foreign_lots": 12000,
+                "trust_lots": 800,
+                "inst_total_lots": 13000,
+                "news": [],
+                "announcements": [],
+                "found": True,
+            }
+        ],
+        "global_market": {
+            "indicators": [
+                {"symbol": "^SOX", "label": "費城半導體", "short": "SOX", "category": "index", "price": 5200.5, "change": 85.2, "change_pct": 1.67},
+                {"symbol": "TSM", "label": "台積電 ADR", "short": "TSM ADR", "category": "adr", "price": 195.0, "change": 3.5, "change_pct": 1.83},
+                {"symbol": "TWD=X", "label": "美元 / 台幣", "short": "USD/TWD", "category": "fx", "price": 32.45, "change": 0.05, "change_pct": 0.15},
+            ],
+            "tsm_adr_analysis": {
+                "tsm_adr_usd": 195.0,
+                "usd_twd": 32.45,
+                "implied_2330_twd": 1265.6,
+                "spot_2330_twd": 1100.0,
+                "premium_pct": 15.05,
+            },
+        },
+        "news": {
+            "all_news": [
+                {"id": "1", "title": "台積電先進製程需求強勁", "summary": "法人看好營運", "url": "https://example.com/1", "source": "鉅亨網", "bucket": "tw", "published_at": "12/14 14:30", "tags": ["AI/半導體"], "is_watchlist": True}
+            ],
+            "tw_count": 1,
+            "us_count": 0,
+            "watchlist_count": 1,
+        },
+        "mops": [
+            {"code": "2330", "company": "台積電", "title": "公告召開法人說明會", "date": "2026-12-14", "time": "14:00", "clause": "第12款", "detail": "", "tags": ["法說會"], "url": "https://mops.twse.com.tw", "is_watchlist": True}
+        ],
+    }
+
+
+class TestParsersAndHelpers(unittest.TestCase):
+    def test_roc_to_iso(self):
+        self.assertEqual(roc_to_iso("1151214"), "2026-12-14")
+        self.assertEqual(roc_to_iso("115/01/05"), "2026-01-05")
+        self.assertEqual(roc_to_iso("20261214"), "2026-12-14")
+
+    def test_parse_float_and_breadth(self):
+        self.assertAlmostEqual(parse_float("1,234.56"), 1234.56)
+        self.assertAlmostEqual(parse_float("+3.25%"), 3.25)
+        self.assertEqual(parse_float("--"), 0.0)
+        self.assertEqual(parse_breadth_cell("354(11)"), (354, 11))
+        self.assertEqual(parse_breadth_cell("4,246(24)"), (4246, 24))
+        self.assertEqual(parse_breadth_cell("70"), (70, 0))
+
+    def test_detect_default_mode(self):
+        morning = datetime(2026, 12, 14, 8, 30, tzinfo=TAIPEI_TZ)  # Monday 08:30
+        afternoon = datetime(2026, 12, 14, 15, 0, tzinfo=TAIPEI_TZ)  # Monday 15:00
+        self.assertEqual(detect_default_mode(morning), "premarket")
+        self.assertEqual(detect_default_mode(afternoon), "postmarket")
+
+    def test_mask_secret(self):
+        self.assertEqual(mask_secret(""), "")
+        self.assertEqual(mask_secret("short"), "••••")
+        self.assertEqual(mask_secret("AIzaSy1234567890abcd"), "AIza••••abcd")
+
+
+class TestBriefingAndFormatters(unittest.TestCase):
+    def test_movers_and_chip_rankings(self):
+        stocks = {
+            "2330": {"code": "2330", "name": "台積電", "close": 1100.0, "change_pct": 2.5, "volume_lots": 20000, "trade_value_yi": 220.0},
+            "2603": {"code": "2603", "name": "長榮", "close": 210.0, "change_pct": 9.9, "volume_lots": 50000, "trade_value_yi": 105.0},
+            "0050": {"code": "0050", "name": "元大台灣50", "close": 200.0, "change_pct": 1.2, "volume_lots": 80000, "trade_value_yi": 160.0},
+        }
+        inst = {
+            "2330": {"code": "2330", "name": "台積電", "foreign_lots": 5000, "trust_lots": 600, "dealer_lots": 100, "total_lots": 5700},
+            "2603": {"code": "2603", "name": "長榮", "foreign_lots": -2000, "trust_lots": 300, "dealer_lots": 0, "total_lots": -1700},
+        }
+        movers = _build_movers(stocks, inst)
+        self.assertEqual(movers["strong"][0]["code"], "2603")
+        self.assertTrue(movers["strong"][0]["is_limit_up"])
+        # 0050 excluded from regular-stock strong list but included in volume_leaders
+        self.assertEqual(movers["volume_leaders"][0]["code"], "0050")
+
+        chips = _build_chip_rankings(inst, stocks)
+        self.assertEqual(chips["both_buy_top"][0]["code"], "2330")
+        self.assertEqual(chips["foreign_sell_top"][0]["code"], "2603")
+
+    def test_rule_summary_and_formatters(self):
+        b = _sample_briefing()
+        b["summary"] = build_rule_based_summary(b, mode="postmarket")
+        self.assertEqual(b["summary"]["sentiment"], "偏多")
+        self.assertEqual(len(b["summary"]["bullets"]), 5)
+
+        pre_sum = generate_executive_summary(b, ai_config={"provider": "none"}, mode="premarket")
+        self.assertEqual(pre_sum["mode"], "premarket")
+        self.assertEqual(pre_sum["source"], "rule_engine")
+
+        md = format_markdown_report(b)
+        self.assertIn("# 台股盤後總整理｜2026-12-14", md)
+        self.assertIn("2330", md)
+        self.assertIn("15.05%", md)
+
+        push = format_push_message(b)
+        self.assertIn("台股盤後總整理", push)
+        self.assertLessEqual(len(push), 1800)
+
+        html_doc = format_html_report(b)
+        self.assertIn("<!DOCTYPE html>", html_doc)
+        self.assertIn("台積電", html_doc)
+
+
+class TestFastApiRoutes(unittest.TestCase):
+    def test_health_and_mocked_briefing_endpoints(self):
+        from app.main import export_html, export_markdown, get_briefing, health, serve_index
+
+        sample = _sample_briefing()
+        sample["summary"] = build_rule_based_summary(sample, mode="postmarket")
+
+        r_health = asyncio.run(health())
+        self.assertTrue(r_health["ok"])
+
+        with patch("app.main.build_daily_briefing", return_value=sample):
+            r_brief = asyncio.run(get_briefing(mode="postmarket", refresh=False, ai=True))
+            self.assertEqual(r_brief["meta"]["trading_date"], "2026-12-14")
+
+            r_md = asyncio.run(export_markdown(mode="postmarket", save=False))
+            self.assertEqual(r_md.status_code, 200)
+            self.assertIn("台股盤後總整理", r_md.body.decode("utf-8"))
+
+            r_html = asyncio.run(export_html(mode="postmarket", save=False))
+            self.assertEqual(r_html.status_code, 200)
+            self.assertIn("台積電", r_html.body.decode("utf-8"))
+
+        r_home = asyncio.run(serve_index())
+        self.assertTrue(r_home.path.endswith("index.html"))
+
+
+class TestValueScreener(unittest.TestCase):
+    def test_quality_undervalued_compounder_passes_and_calculates_mos(self):
+        from app.services.value_screener import evaluate_stock_value
+
+        res = evaluate_stock_value(
+            code="3617",
+            quote={"name": "碩天", "close": 201.0, "change_pct": 0.5, "volume_lots": 500, "trade_value_yi": 1.0},
+            val_row={"pe": 9.17, "pb": 1.79, "dividend_yield": 4.95},
+            rev_row={"industry": "其他電子業", "rev_yoy_pct": 18.8, "rev_ytd_yoy_pct": 14.6},
+            inc_row={"quarter": 3, "eps_cum": 19.18, "op_income_k": 2366990.0, "non_op_k": 51927.0, "net_income_k": 1844497.0},
+            margin_row={"gross_margin_pct": 58.84, "op_margin_pct": 23.5},
+            bal_row={"is_financial": False, "debt_ratio_pct": 32.0, "current_ratio_pct": 337.0, "bvps": 112.6, "equity_k": 11000000.0},
+        )
+        self.assertIsNotNone(res)
+        self.assertFalse(res["is_peak_cycle"])
+        self.assertGreater(res["valuations"]["margin_of_safety_pct"], 20.0)
+        self.assertGreater(res["scores"]["quality"], 40.0)
+
+    def test_rejects_non_operating_earnings_trap_and_margin_anomaly(self):
+        from app.services.value_screener import evaluate_stock_value
+
+        # Trap 1: Huge non-operating land sale inflates net income while core operating profit is tiny
+        trap_non_op = evaluate_stock_value(
+            code="9991",
+            quote={"name": "賣地測試", "close": 50.0, "change_pct": 0.0, "volume_lots": 1000, "trade_value_yi": 0.5},
+            val_row={"pe": 5.0, "pb": 1.0, "dividend_yield": 6.0},
+            rev_row={"industry": "其他", "rev_yoy_pct": 5.0, "rev_ytd_yoy_pct": 5.0},
+            inc_row={"quarter": 3, "eps_cum": 7.5, "op_income_k": 100000.0, "non_op_k": 900000.0, "net_income_k": 800000.0},
+            margin_row={"gross_margin_pct": 20.0, "op_margin_pct": 8.0},
+            bal_row={"is_financial": False, "debt_ratio_pct": 30.0, "current_ratio_pct": 200.0, "bvps": 50.0, "equity_k": 5000000.0},
+        )
+        self.assertIsNone(trap_non_op)
+
+        # Trap 2: Operating margin exceeds gross margin (accounting anomaly)
+        trap_margin = evaluate_stock_value(
+            code="9992",
+            quote={"name": "三率異常", "close": 46.0, "change_pct": 0.0, "volume_lots": 5000, "trade_value_yi": 2.3},
+            val_row={"pe": 9.3, "pb": 1.6, "dividend_yield": 0.0},
+            rev_row={"industry": "半導體業", "rev_yoy_pct": 50.0, "rev_ytd_yoy_pct": 40.0},
+            inc_row={"quarter": 3, "eps_cum": 3.7, "op_income_k": 500000.0, "non_op_k": 10000.0, "net_income_k": 450000.0},
+            margin_row={"gross_margin_pct": 31.5, "op_margin_pct": 49.3},
+            bal_row={"is_financial": False, "debt_ratio_pct": 35.0, "current_ratio_pct": 250.0, "bvps": 28.5, "equity_k": 3000000.0},
+        )
+        self.assertIsNone(trap_margin)
+
+    def test_flags_peak_cycle_memory_illusion_with_conservative_pe_cap(self):
+        from app.services.value_screener import evaluate_stock_value
+
+        cyc = evaluate_stock_value(
+            code="4967",
+            quote={"name": "十銓", "close": 197.0, "change_pct": 1.0, "volume_lots": 2000, "trade_value_yi": 3.9},
+            val_row={"pe": 2.12, "pb": 1.21, "dividend_yield": 4.4},
+            rev_row={"industry": "半導體業", "rev_yoy_pct": 26.7, "rev_ytd_yoy_pct": 88.6},
+            inc_row={"quarter": 3, "eps_cum": 70.0, "op_income_k": 5000000.0, "non_op_k": 100000.0, "net_income_k": 4200000.0},
+            margin_row={"gross_margin_pct": 43.6, "op_margin_pct": 39.2},
+            bal_row={"is_financial": False, "debt_ratio_pct": 43.6, "current_ratio_pct": 210.0, "bvps": 162.8, "equity_k": 10000000.0},
+        )
+        self.assertIsNotNone(cyc)
+        self.assertTrue(cyc["is_peak_cycle"])
+        self.assertLessEqual(cyc["valuations"]["fair_pe_used"], 7.5)
+
+
+class TestUsMarketAndValue(unittest.TestCase):
+    def test_us_value_screener_fcf_and_pe_models(self):
+        from app.services.us_value_screener import evaluate_us_stock_value
+
+        res = evaluate_us_stock_value(
+            symbol="INTU",
+            quote={
+                "name": "Intuit Inc.",
+                "sector": "科技",
+                "price": 276.1,
+                "change_pct": -1.2,
+                "pe": 15.7,
+                "forward_pe": 14.2,
+                "pb": 5.0,
+                "eps_ttm": 17.58,
+                "eps_forward": 19.4,
+                "bvps": 55.2,
+                "dividend_yield": 1.4,
+                "dividend_rate": 3.8,
+                "market_cap_b": 78.0,
+            },
+            fund={
+                "roe_pct": 25.6,
+                "gross_margin_pct": 79.0,
+                "op_margin_pct": 27.0,
+                "revenue_growth_pct": 12.5,
+                "fcf_per_share": 26.2,
+                "fcf_b": 7.3,
+                "target_mean_price": 410.0,
+            },
+        )
+        self.assertIsNotNone(res)
+        self.assertGreater(res["valuations"]["margin_of_safety_pct"], 15.0)
+        self.assertIsNotNone(res["valuations"]["v_fcf"])
+
+    def test_separate_us_page_route(self):
+        from app.main import serve_us_page
+
+        r_us = asyncio.run(serve_us_page())
+        self.assertTrue(r_us.path.endswith("us.html"))
+
+
+class TestChipMoneyFlowScreener(unittest.TestCase):
+    def test_5d_co_buy_and_margin_drop_scores_high_with_value_confluence(self):
+        from app.services.chip_screener import score_stock_chips
+
+        flows = [
+            {"f": 800, "t": 400, "d": 100, "tot": 1300},
+            {"f": 600, "t": 350, "d": 50, "tot": 1000},
+            {"f": 500, "t": 300, "d": 0, "tot": 800},
+            {"f": 400, "t": 250, "d": 0, "tot": 650},
+            {"f": 300, "t": 200, "d": 0, "tot": 500},
+        ]
+        val_eval = {
+            "pe": 9.5,
+            "pb": 1.3,
+            "roe_pct": 18.0,
+            "dividend_yield": 5.2,
+            "rev_ytd_yoy_pct": 15.0,
+            "is_peak_cycle": False,
+            "is_vc_holding": False,
+            "is_ky": False,
+            "valuations": {"intrinsic_value": 280.0, "margin_of_safety_pct": 21.4},
+            "scores": {"quality": 42.0, "valuation": 31.0, "total": 73.0},
+        }
+        res = score_stock_chips(
+            code="2382",
+            quote={"name": "廣達", "close": 220.0, "change_pct": 1.8, "volume_lots": 5000, "trade_value_yi": 11.0},
+            daily_flows=flows,
+            margin_row={"margin_balance": 5000, "margin_diff": -120, "margin_usage_pct": 8.0, "short_balance": 900, "short_diff": 50, "short_margin_ratio_pct": 18.0},
+            industry="電腦及週邊設備業",
+            value_eval=val_eval,
+        )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["total_streak"], 5)
+        self.assertEqual(res["trust_streak"], 5)
+        self.assertGreaterEqual(res["chip_score"], 85.0)
+        self.assertIn("土洋合擊", res["signals"])
+        self.assertIn("法人買＋融資減", res["signals"])
+        self.assertGreaterEqual(res["confluence_score"], 78.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

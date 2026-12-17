@@ -1,0 +1,1077 @@
+/* ==========================================================================
+   TWStock Brief — Interactive Frontend Controller
+   ========================================================================== */
+
+const state = {
+  mode: "auto",
+  briefing: null,
+  valueScreen: null,
+  chipScreen: null,
+  activeChipTab: "both_buy_top",
+  activeMoverTab: "strong",
+  activeValueTab: "buffett_picks",
+  activeChipScreenTab: "value_chip_confluence",
+  activeNewsTab: "all",
+  newsQuery: "",
+  watchlistCodes: new Set(),
+  searchTimer: null,
+  selectedSuggestionName: "",
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg, duration = 2600) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.remove("show"), duration);
+}
+
+function setLoading(isLoading) {
+  $("loadingBar").classList.toggle("active", isLoading);
+  $("refreshBtn").disabled = isLoading;
+}
+
+function clsSign(val) {
+  if (val > 0) return "up";
+  if (val < 0) return "down";
+  return "flat";
+}
+
+function fmtNum(val, decimals = 2) {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
+  return Number(val).toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function fmtSigned(val, decimals = 2, suffix = "") {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
+  const n = Number(val);
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${fmtNum(n, decimals)}${suffix}`;
+}
+
+function fmtIntSigned(val) {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
+  const n = Math.round(Number(val));
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${n.toLocaleString("en-US")}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderSparkline(svgEl, points, trendPositive) {
+  if (!points || points.length < 2) {
+    svgEl.innerHTML = "";
+    return;
+  }
+  const w = 220;
+  const h = 36;
+  const pad = 3;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const coords = points.map((v, i) => {
+    const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const stroke = trendPositive > 0 ? "var(--up)" : trendPositive < 0 ? "var(--down)" : "var(--ink-muted)";
+  const fill = trendPositive > 0 ? "var(--up-soft)" : trendPositive < 0 ? "var(--down-soft)" : "rgba(0,0,0,0.06)";
+  const areaCoords = `${pad},${h} ${coords.join(" ")} ${w - pad},${h}`;
+  svgEl.innerHTML = `
+    <polygon points="${areaCoords}" fill="${fill}"></polygon>
+    <polyline points="${coords.join(" ")}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+  `;
+}
+
+/* ---------- Layout Ordering for Pre-Market vs Post-Market ---------- */
+function applyModeOrder(mode) {
+  const container = $("briefingContainer");
+  const order =
+    mode === "premarket"
+      ? ["errorNotice", "sec-summary", "sec-global", "sec-watchlist", "sec-market", "sec-news", "sec-chip-screen", "sec-value", "sec-chips", "sec-movers"]
+      : ["errorNotice", "sec-summary", "sec-market", "sec-chips", "sec-watchlist", "sec-chip-screen", "sec-value", "sec-movers", "sec-news", "sec-global"];
+
+  for (const id of order) {
+    const node = $(id);
+    if (node) container.appendChild(node);
+  }
+
+  $("modePremarketBtn").classList.toggle("active", mode === "premarket");
+  $("modePostmarketBtn").classList.toggle("active", mode === "postmarket");
+}
+
+/* ---------- Section Renderers ---------- */
+function renderMeta(meta) {
+  $("tradingDateLabel").textContent = `交易日 ${meta.trading_date} · ${meta.mode_label}`;
+  const cacheTag = meta.from_cache ? "快取" : "即時更新";
+  $("freshnessLabel").textContent = `更新 ${meta.fetched_at.slice(11, 16)} (${cacheTag})`;
+
+  const errEntries = Object.entries(meta.source_errors || {});
+  const notice = $("errorNotice");
+  if (errEntries.length > 0) {
+    notice.textContent = `部分資料來源暫時逾時，已自動降級顯示其餘即時資料（${errEntries.map(([k]) => k).join(", ")}）`;
+    notice.classList.add("visible");
+  } else {
+    notice.classList.remove("visible");
+  }
+}
+
+function renderSummary(summary) {
+  const badge = $("sentimentBadge");
+  badge.textContent = `定調：${summary.sentiment}`;
+  badge.className = "sentiment-tag " + (
+    summary.sentiment === "偏多" ? "sentiment-bull"
+      : summary.sentiment === "偏空" ? "sentiment-bear"
+        : "sentiment-neutral"
+  );
+
+  $("summarySourceLabel").textContent = summary.ai_error
+    ? `${summary.source_label}（AI 回退：${summary.ai_error.slice(0, 60)}）`
+    : summary.source_label;
+
+  $("summaryHeadline").textContent = summary.headline;
+
+  $("summaryBullets").innerHTML = (summary.bullets || [])
+    .map(
+      (b) => `
+      <li>
+        <span class="bullet-topic">${escapeHtml(b.topic)}</span>
+        <span>${escapeHtml(b.text)}</span>
+      </li>`
+    )
+    .join("");
+
+  $("summaryChecklist").innerHTML = (summary.checklist || [])
+    .map((c) => `<li><span class="check-dot">▸</span><span>${escapeHtml(c)}</span></li>`)
+    .join("");
+}
+
+function renderGlobalMarket(globalMarket) {
+  const indicators = globalMarket.indicators || [];
+  if (!indicators.length) {
+    $("globalGrid").innerHTML = `<div class="empty-state">目前尚無國際盤報價</div>`;
+    $("adrCallout").style.display = "none";
+    return;
+  }
+
+  $("globalGrid").innerHTML = indicators
+    .map((g) => {
+      const decimals = g.category === "fx" ? 3 : 2;
+      const cls = g.category === "sentiment" ? "flat" : clsSign(g.change_pct);
+      return `
+        <div class="ticker-tile">
+          <div class="ticker-name">
+            <span>${escapeHtml(g.label)}</span>
+            <span class="mono">${escapeHtml(g.short)}</span>
+          </div>
+          <div class="ticker-price">${fmtNum(g.price, decimals)}</div>
+          <div class="ticker-pct ${cls}">${fmtSigned(g.change_pct, 2, "%")}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const adr = globalMarket.tsm_adr_analysis;
+  const callout = $("adrCallout");
+  if (adr && adr.premium_pct !== null && adr.premium_pct !== undefined) {
+    const premCls = clsSign(adr.premium_pct);
+    callout.style.display = "flex";
+    callout.innerHTML = `
+      <span>
+        <strong>台積電 ADR 溢價換算：</strong>
+        ADR <span class="mono">${fmtNum(adr.tsm_adr_usd, 2)} USD</span> × 匯率 <span class="mono">${fmtNum(adr.usd_twd, 3)}</span> ÷ 5
+        ≈ 折合台股 <strong class="mono">${fmtNum(adr.implied_2330_twd, 1)} 元</strong>（現貨 ${fmtNum(adr.spot_2330_twd, 1)} 元）
+      </span>
+      <span class="mono ${premCls}" style="font-weight:700;">折溢價 ${fmtSigned(adr.premium_pct, 2, "%")}</span>
+    `;
+  } else {
+    callout.style.display = "none";
+  }
+}
+
+function renderMarketOverview(market) {
+  const taiex = market.taiex || {};
+  const tpex = market.tpex || {};
+  const breadth = market.breadth || {};
+  const avg5 = market.avg_5d_turnover_yi || 0;
+
+  $("taiexDate").textContent = taiex.date || "";
+  $("taiexClose").textContent = fmtNum(taiex.close, 2);
+  $("taiexClose").className = `metric-value ${clsSign(taiex.change)}`;
+  $("taiexDelta").textContent = `${fmtSigned(taiex.change, 2)} (${fmtSigned(taiex.change_pct, 2, "%")})`;
+  $("taiexDelta").className = `metric-delta ${clsSign(taiex.change)}`;
+  renderSparkline(
+    $("taiexSparkline"),
+    (market.taiex_history || []).map((x) => x.close),
+    taiex.change
+  );
+
+  $("tpexDate").textContent = tpex.date || "";
+  $("tpexClose").textContent = fmtNum(tpex.close, 2);
+  $("tpexClose").className = `metric-value ${clsSign(tpex.change)}`;
+  $("tpexDelta").textContent = `${fmtSigned(tpex.change, 2)} (${fmtSigned(tpex.change_pct, 2, "%")})`;
+  $("tpexDelta").className = `metric-delta ${clsSign(tpex.change)}`;
+  renderSparkline(
+    $("tpexSparkline"),
+    (market.tpex_history || []).map((x) => x.close),
+    tpex.change
+  );
+
+  const totalYi = breadth.total_turnover_yi || 0;
+  $("turnoverVal").textContent = `${fmtNum(totalYi, 1)} 億`;
+  if (avg5 > 0 && totalYi > 0) {
+    const ratioPct = ((totalYi - avg5) / avg5) * 100;
+    $("volCompareLabel").textContent = `5日均量 ${fmtNum(avg5, 0)} 億`;
+    $("turnoverSub").textContent = fmtSigned(ratioPct, 1, "%");
+    $("turnoverSub").className = `metric-delta ${clsSign(ratioPct)}`;
+  }
+  $("turnoverBreakdown").textContent = `一般股票 ${fmtNum(breadth.stock_turnover_yi, 0)} 億 · ETF ${fmtNum(breadth.etf_turnover_yi, 0)} 億`;
+
+  const up = breadth.stocks_up || 0;
+  const down = breadth.stocks_down || 0;
+  const flat = breadth.stocks_flat || 0;
+  const sum = up + down + flat || 1;
+  $("breadthUpBar").style.width = `${(up / sum) * 100}%`;
+  $("breadthFlatBar").style.width = `${(flat / sum) * 100}%`;
+  $("breadthDownBar").style.width = `${(down / sum) * 100}%`;
+  $("limitCounts").innerHTML = `<span class="up">漲停 ${breadth.stocks_limit_up || 0}</span> / <span class="down">跌停 ${breadth.stocks_limit_down || 0}</span>`;
+  $("breadthLegend").innerHTML = `
+    <span class="up">上漲 ${up}</span>
+    <span>平盤 ${flat}</span>
+    <span class="down">下跌 ${down}</span>
+  `;
+}
+
+function renderWatchlist(watchlist) {
+  state.watchlistCodes = new Set(watchlist.map((w) => w.code));
+  const tbody = $("watchlistBody");
+  if (!watchlist.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">尚未加入任何自選股，請在右上方輸入股票代號新增。</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = watchlist
+    .map((w) => {
+      const alertLinks = [
+        ...(w.announcements || []).map(
+          (m) => `<a class="mini-link" href="${escapeHtml(m.url)}" target="_blank" rel="noopener"><span class="badge badge-watch">重訊</span> ${escapeHtml(m.title)}</a>`
+        ),
+        ...(w.news || []).slice(0, 2).map(
+          (n) => `<a class="mini-link" href="${escapeHtml(n.url)}" target="_blank" rel="noopener"><span class="badge badge-tag">新聞</span> ${escapeHtml(n.title)}</a>`
+        ),
+      ].join("");
+
+      const noteHtml = w.note ? `<div class="section-sub">${escapeHtml(w.note)}</div>` : "";
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(w.code)}</span>
+              <span class="stock-name">${escapeHtml(w.name)}</span>
+              ${w.market === "TPEX" ? `<span class="badge">櫃</span>` : ""}
+            </div>
+          </td>
+          <td class="num ${clsSign(w.change)}">${w.found ? fmtNum(w.close, 2) : "--"}</td>
+          <td class="num ${clsSign(w.change_pct)}" style="font-weight:600;">${w.found ? fmtSigned(w.change_pct, 2, "%") : "--"}</td>
+          <td class="num">${w.found ? w.volume_lots.toLocaleString("en-US") : "--"}</td>
+          <td class="num ${clsSign(w.foreign_lots)}">${fmtIntSigned(w.foreign_lots)}</td>
+          <td class="num ${clsSign(w.trust_lots)}">${fmtIntSigned(w.trust_lots)}</td>
+          <td class="num ${clsSign(w.inst_total_lots)}" style="font-weight:600;">${fmtIntSigned(w.inst_total_lots)}</td>
+          <td>
+            ${noteHtml}
+            ${alertLinks ? `<div class="watchlist-sub-alerts">${alertLinks}</div>` : (!w.note ? `<span class="section-sub">無異常重訊</span>` : "")}
+          </td>
+          <td class="num">
+            <button class="btn btn-ghost btn-sm" data-remove-code="${escapeHtml(w.code)}" title="移除自選">移除</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderChips(chips) {
+  const inst = chips.institutional || {};
+  const margin = chips.margin || {};
+  $("chipsDateSub").textContent = `資料日 ${inst.date || margin.date || ""}｜單位：億元 / 張`;
+
+  const cards = [
+    { label: "三大法人合計", val: inst.total_yi, suffix: " 億", sub: "外資+投信+自營" },
+    { label: "外資買賣超", val: inst.foreign_yi, suffix: " 億", sub: "含陸資與外資自營" },
+    { label: "投信買賣超", val: inst.trust_yi, suffix: " 億", sub: "內資法人動向" },
+    { label: "自營商合計", val: inst.dealer_total_yi, suffix: " 億", sub: `自行 ${fmtSigned(inst.dealer_self_yi, 1)} / 避險 ${fmtSigned(inst.dealer_hedge_yi, 1)}` },
+    { label: "上市融資變化", val: margin.margin_change_yi, suffix: " 億", sub: `餘額 ${fmtNum(margin.margin_balance_yi, 1)} 億` },
+    { label: "上市融券變化", val: margin.short_lots_change, suffix: " 張", isInt: true, sub: `餘額 ${(margin.short_lots || 0).toLocaleString("en-US")} 張` },
+  ];
+
+  $("chipSummaryRow").innerHTML = cards
+    .map((c) => {
+      const formatted = c.isInt ? `${fmtIntSigned(c.val)}${c.suffix}` : fmtSigned(c.val, 2, c.suffix);
+      return `
+        <div class="chip-stat">
+          <div class="chip-stat-label">${c.label}</div>
+          <div class="chip-stat-val ${clsSign(c.val)}">${formatted}</div>
+          <div class="chip-stat-sub">${escapeHtml(c.sub)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  renderChipTable();
+}
+
+function renderChipTable() {
+  if (!state.briefing) return;
+  const rows = state.briefing.chips[state.activeChipTab] || [];
+  const tbody = $("chipTableBody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-state">今日無符合條件的排行資料</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((r) => {
+      const watched = state.watchlistCodes.has(r.code);
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(r.code)}</span>
+              <span class="stock-name">${escapeHtml(r.name)}</span>
+            </div>
+          </td>
+          <td class="num">${r.close ? fmtNum(r.close, 2) : "--"}</td>
+          <td class="num ${clsSign(r.change_pct)}">${r.close ? fmtSigned(r.change_pct, 2, "%") : "--"}</td>
+          <td class="num ${clsSign(r.foreign_lots)}" style="font-weight:600;">${fmtIntSigned(r.foreign_lots)}</td>
+          <td class="num ${clsSign(r.trust_lots)}" style="font-weight:600;">${fmtIntSigned(r.trust_lots)}</td>
+          <td class="num ${clsSign(r.dealer_lots)}">${fmtIntSigned(r.dealer_lots)}</td>
+          <td class="num ${clsSign(r.total_lots)}">${fmtIntSigned(r.total_lots)}</td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+ 追蹤"}
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderSectors(sectors) {
+  const top = sectors.top || [];
+  const bottom = sectors.bottom || [];
+  const maxAbs = Math.max(
+    1,
+    ...top.map((s) => Math.abs(s.change_pct)),
+    ...bottom.map((s) => Math.abs(s.change_pct))
+  );
+
+  const renderList = (items, isUp) =>
+    items
+      .map((s) => {
+        const w = Math.min(100, (Math.abs(s.change_pct) / maxAbs) * 100);
+        return `
+          <div class="sector-row">
+            <span class="sector-name" title="${escapeHtml(s.full_name)}">${escapeHtml(s.name)}</span>
+            <div class="sector-track">
+              <div class="${isUp ? "sector-fill-up" : "sector-fill-down"}" style="width:${w.toFixed(1)}%"></div>
+            </div>
+            <span class="num ${clsSign(s.change_pct)}" style="text-align:right;font-weight:600;">${fmtSigned(s.change_pct, 2, "%")}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+  $("sectorsTop").innerHTML = renderList(top, true) || `<div class="empty-state">無資料</div>`;
+  $("sectorsBottom").innerHTML = renderList(bottom, false) || `<div class="empty-state">無資料</div>`;
+}
+
+function renderMoverTable() {
+  if (!state.briefing) return;
+  const rows = state.briefing.movers[state.activeMoverTab] || [];
+  const tbody = $("moverTableBody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">尚無個股行情資料</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .slice(0, 10)
+    .map((r) => {
+      const watched = state.watchlistCodes.has(r.code);
+      const limitBadge = r.is_limit_up
+        ? `<span class="badge badge-limit-up">漲停</span>`
+        : r.is_limit_down
+          ? `<span class="badge badge-limit-down">跌停</span>`
+          : "";
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(r.code)}</span>
+              <span class="stock-name">${escapeHtml(r.name)}</span>
+              ${limitBadge}
+            </div>
+          </td>
+          <td class="num">${fmtNum(r.close, 2)}</td>
+          <td class="num ${clsSign(r.change_pct)}" style="font-weight:600;">${fmtSigned(r.change_pct, 2, "%")}</td>
+          <td class="num">${r.volume_lots.toLocaleString("en-US")}</td>
+          <td class="num">${fmtNum(r.trade_value_yi, 1)}</td>
+          <td class="num ${clsSign(r.inst_total_lots)}">${fmtIntSigned(r.inst_total_lots)}</td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+"}
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderNewsAndMops() {
+  if (!state.briefing) return;
+  const tab = state.activeNewsTab;
+  const q = state.newsQuery.trim().toLowerCase();
+  const container = $("newsFeedList");
+
+  if (tab === "mops") {
+    let items = state.briefing.mops || [];
+    if (q) {
+      items = items.filter((m) =>
+        `${m.code} ${m.company} ${m.title} ${m.tags.join(" ")}`.toLowerCase().includes(q)
+      );
+    }
+    $("newsCountSub").textContent = `公開資訊觀測站重訊共 ${items.length} 則`;
+    if (!items.length) {
+      container.innerHTML = `<div class="empty-state">找不到符合條件的重大訊息</div>`;
+      return;
+    }
+    container.innerHTML = items
+      .slice(0, 25)
+      .map(
+        (m) => `
+        <article class="feed-item">
+          <div>
+            <a class="feed-title" href="${escapeHtml(m.url)}" target="_blank" rel="noopener">
+              <span class="mono">${escapeHtml(m.code)}</span> ${escapeHtml(m.company)} — ${escapeHtml(m.title)}
+            </a>
+            ${m.detail ? `<p class="feed-summary">${escapeHtml(m.detail)}</p>` : ""}
+            <div class="feed-meta">
+              ${m.is_watchlist ? `<span class="badge badge-watch">自選股</span>` : ""}
+              ${(m.tags || []).map((t) => `<span class="badge badge-tag">${escapeHtml(t)}</span>`).join("")}
+              <span>${escapeHtml(m.date)} ${escapeHtml(m.time)}</span>
+              <span>${escapeHtml(m.clause)}</span>
+            </div>
+          </div>
+        </article>`
+      )
+      .join("");
+    return;
+  }
+
+  let news = state.briefing.news.all_news || [];
+  if (tab === "watchlist") news = news.filter((n) => n.is_watchlist);
+  else if (tab === "tw") news = news.filter((n) => n.bucket === "tw");
+  else if (tab === "us") news = news.filter((n) => n.bucket === "us");
+
+  if (q) {
+    news = news.filter((n) =>
+      `${n.title} ${n.summary} ${(n.tags || []).join(" ")} ${(n.related_codes || []).join(" ")}`.toLowerCase().includes(q)
+    );
+  }
+
+  $("newsCountSub").textContent = `顯示 ${news.length} 則新聞（自選相關 ${state.briefing.news.watchlist_count} 則）`;
+  if (!news.length) {
+    container.innerHTML = `<div class="empty-state">目前沒有符合條件的新聞</div>`;
+    return;
+  }
+
+  container.innerHTML = news
+    .slice(0, 25)
+    .map(
+      (n) => `
+      <article class="feed-item">
+        <div>
+          <a class="feed-title" href="${escapeHtml(n.url)}" target="_blank" rel="noopener">${escapeHtml(n.title)}</a>
+          ${n.summary ? `<p class="feed-summary">${escapeHtml(n.summary)}</p>` : ""}
+          <div class="feed-meta">
+            ${n.is_watchlist ? `<span class="badge badge-watch">自選相關</span>` : ""}
+            ${(n.tags || []).map((t) => `<span class="badge badge-tag">${escapeHtml(t)}</span>`).join("")}
+            <span>${escapeHtml(n.source)}</span>
+            <span>${escapeHtml(n.published_at)}</span>
+          </div>
+        </div>
+      </article>`
+    )
+    .join("");
+}
+
+function renderAll(briefing) {
+  state.briefing = briefing;
+  state.mode = briefing.meta.mode;
+  applyModeOrder(state.mode);
+  renderMeta(briefing.meta);
+  renderSummary(briefing.summary);
+  renderGlobalMarket(briefing.global_market);
+  renderMarketOverview(briefing.market);
+  renderWatchlist(briefing.watchlist);
+  renderChips(briefing.chips);
+  renderSectors(briefing.market.sectors);
+  renderMoverTable();
+  renderNewsAndMops();
+}
+
+/* ---------- Data Fetching ---------- */
+async function loadBriefing({ mode = state.mode, refresh = false } = {}) {
+  setLoading(true);
+  try {
+    let data;
+    if (window.STATIC_MODE) {
+      const targetMode = mode === "premarket" ? "premarket" : "postmarket";
+      const res = await fetch(`./data/tw_${targetMode}.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    } else {
+      const res = await fetch(`/api/briefing?mode=${encodeURIComponent(mode)}&refresh=${refresh ? "true" : "false"}&ai=true`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      data = await res.json();
+    }
+    renderAll(data);
+    if (refresh) showToast(window.STATIC_MODE ? "靜態網頁版每日由 GitHub Actions 定時自動更新" : "已更新最新台股與美股資料");
+  } catch (err) {
+    showToast(`載入失敗：${err.message}`, 3500);
+  } finally {
+    setLoading(false);
+  }
+}
+
+/* ---------- Watchlist Actions ---------- */
+async function addToWatchlist(code, name = "", note = "") {
+  const cleanCode = code.trim().toUpperCase();
+  if (!cleanCode) return;
+  try {
+    const res = await fetch("/api/watchlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: cleanCode, name, note }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`已將 ${cleanCode} ${name} 加入自選股`);
+    await loadBriefing({ mode: state.mode, refresh: false });
+  } catch (err) {
+    showToast(`加入失敗：${err.message}`);
+  }
+}
+
+async function removeFromWatchlist(code) {
+  try {
+    const res = await fetch(`/api/watchlist/${encodeURIComponent(code)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`已移除自選股 ${code}`);
+    await loadBriefing({ mode: state.mode, refresh: false });
+  } catch (err) {
+    showToast(`移除失敗：${err.message}`);
+  }
+}
+
+/* ---------- Autocomplete ---------- */
+async function queryStockAutocomplete(q) {
+  const box = $("stockAutocomplete");
+  if (!q.trim()) {
+    box.classList.remove("open");
+    return;
+  }
+  try {
+    const res = await fetch(`/api/stocks/search?q=${encodeURIComponent(q.trim())}`);
+    const data = await res.json();
+    const list = data.results || [];
+    if (!list.length) {
+      box.classList.remove("open");
+      return;
+    }
+    box.innerHTML = list
+      .map(
+        (s) => `
+        <div class="autocomplete-item" data-ac-code="${escapeHtml(s.code)}" data-ac-name="${escapeHtml(s.name)}">
+          <span><strong class="mono">${escapeHtml(s.code)}</strong> ${escapeHtml(s.name)} <span class="badge">${escapeHtml(s.market)}</span></span>
+          <span class="mono ${clsSign(s.change_pct)}">${fmtNum(s.close, 2)} (${fmtSigned(s.change_pct, 2, "%")})</span>
+        </div>`
+      )
+      .join("");
+    box.classList.add("open");
+  } catch {
+    box.classList.remove("open");
+  }
+}
+
+/* ---------- Export & Push ---------- */
+async function copyMarkdownReport() {
+  try {
+    const res = await fetch(`/api/export/markdown?mode=${encodeURIComponent(state.mode)}`);
+    const text = await res.text();
+    await navigator.clipboard.writeText(text);
+    showToast("已複製 Markdown 日報到剪貼簿！");
+  } catch {
+    window.open(`/api/export/markdown?mode=${encodeURIComponent(state.mode)}`, "_blank");
+  }
+}
+
+async function downloadMarkdownReport() {
+  const res = await fetch(`/api/export/markdown?mode=${encodeURIComponent(state.mode)}&save=true`);
+  const text = await res.text();
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const dateStr = state.briefing?.meta?.trading_date || "today";
+  a.href = url;
+  a.download = `twstock_${dateStr}_${state.mode}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("已下載並儲存 Markdown 日報");
+}
+
+async function triggerPush() {
+  try {
+    const res = await fetch("/api/notify/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: state.mode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.detail || "推播失敗，請先設定通知管道", 3600);
+      if (res.status === 400) openSettingsDrawer();
+      return;
+    }
+    const summary = (data.results || []).map((r) => `${r.channel}:${r.ok ? "成功" : "失敗"}`).join("、");
+    showToast(`推播完成（${summary}）`, 3200);
+  } catch (err) {
+    showToast(`推播發生錯誤：${err.message}`, 3500);
+  }
+}
+
+/* ---------- Settings Drawer ---------- */
+async function openSettingsDrawer() {
+  $("drawerBackdrop").classList.add("open");
+  $("settingsDrawer").classList.add("open");
+  try {
+    const res = await fetch("/api/settings");
+    const s = await res.json();
+    $("aiProvider").value = s.ai?.provider || "none";
+    $("geminiApiKey").value = s.ai?.gemini_api_key || "";
+    $("geminiModel").value = s.ai?.gemini_model || "gemini-2.5-flash";
+    $("openaiApiKey").value = s.ai?.openai_api_key || "";
+    $("openaiModel").value = s.ai?.openai_model || "gpt-4o-mini";
+
+    $("discordWebhook").value = s.notifications?.discord_webhook_url || "";
+    $("telegramToken").value = s.notifications?.telegram_bot_token || "";
+    $("telegramChatId").value = s.notifications?.telegram_chat_id || "";
+    $("lineToken").value = s.notifications?.line_channel_access_token || "";
+    $("lineUserId").value = s.notifications?.line_user_id || "";
+    $("smtpUser").value = s.notifications?.smtp_user || "";
+    $("smtpPassword").value = s.notifications?.smtp_password || "";
+    $("smtpTo").value = s.notifications?.smtp_to || "";
+    $("smtpHost").value = s.notifications?.smtp_host || "smtp.gmail.com";
+
+    $("schedEnabled").checked = Boolean(s.schedule?.enabled);
+    $("schedPreTime").value = s.schedule?.premarket_time || "08:15";
+    $("schedPostTime").value = s.schedule?.postmarket_time || "15:30";
+    $("schedPush").checked = s.schedule?.push_on_schedule !== false;
+  } catch (err) {
+    showToast(`讀取設定失敗：${err.message}`);
+  }
+}
+
+function closeSettingsDrawer() {
+  $("drawerBackdrop").classList.remove("open");
+  $("settingsDrawer").classList.remove("open");
+}
+
+async function saveSettingsFromDrawer() {
+  const payload = {
+    ai: {
+      provider: $("aiProvider").value,
+      gemini_api_key: $("geminiApiKey").value.trim(),
+      gemini_model: $("geminiModel").value.trim() || "gemini-2.5-flash",
+      openai_api_key: $("openaiApiKey").value.trim(),
+      openai_model: $("openaiModel").value.trim() || "gpt-4o-mini",
+    },
+    notifications: {
+      discord_webhook_url: $("discordWebhook").value.trim(),
+      telegram_bot_token: $("telegramToken").value.trim(),
+      telegram_chat_id: $("telegramChatId").value.trim(),
+      line_channel_access_token: $("lineToken").value.trim(),
+      line_user_id: $("lineUserId").value.trim(),
+      smtp_user: $("smtpUser").value.trim(),
+      smtp_password: $("smtpPassword").value.trim(),
+      smtp_to: $("smtpTo").value.trim(),
+      smtp_host: $("smtpHost").value.trim() || "smtp.gmail.com",
+    },
+    schedule: {
+      enabled: $("schedEnabled").checked,
+      premarket_time: $("schedPreTime").value || "08:15",
+      postmarket_time: $("schedPostTime").value || "15:30",
+      push_on_schedule: $("schedPush").checked,
+    },
+  };
+
+  try {
+    const res = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    closeSettingsDrawer();
+    showToast("設定已儲存，正在重新生成重點解讀…");
+    await loadBriefing({ mode: state.mode, refresh: false });
+  } catch (err) {
+    showToast(`儲存設定失敗：${err.message}`);
+  }
+}
+
+/* ---------- Event Wiring ---------- */
+function bindEvents() {
+  $("modePremarketBtn").addEventListener("click", () => loadBriefing({ mode: "premarket", refresh: false }));
+  $("modePostmarketBtn").addEventListener("click", () => loadBriefing({ mode: "postmarket", refresh: false }));
+  $("refreshBtn").addEventListener("click", () => loadBriefing({ mode: state.mode, refresh: true }));
+  $("copyMdBtn").addEventListener("click", copyMarkdownReport);
+  $("downloadMdBtn").addEventListener("click", downloadMarkdownReport);
+  $("exportHtmlBtn").addEventListener("click", () => {
+    window.open(`/api/export/html?mode=${encodeURIComponent(state.mode)}&save=true`, "_blank");
+  });
+  $("pushNowBtn").addEventListener("click", triggerPush);
+  $("openSettingsBtn").addEventListener("click", openSettingsDrawer);
+  $("closeSettingsBtn").addEventListener("click", closeSettingsDrawer);
+  $("drawerBackdrop").addEventListener("click", closeSettingsDrawer);
+  $("saveSettingsBtn").addEventListener("click", saveSettingsFromDrawer);
+  $("testPushBtn").addEventListener("click", triggerPush);
+
+  // Chip tabs
+  $("chipTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("chipTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeChipTab = btn.dataset.tab;
+    renderChipTable();
+  });
+
+  // Mover tabs
+  $("moverTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("moverTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeMoverTab = btn.dataset.tab;
+    renderMoverTable();
+  });
+
+  // News tabs
+  $("newsTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("newsTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeNewsTab = btn.dataset.tab;
+    renderNewsAndMops();
+  });
+
+  $("newsSearchInput").addEventListener("input", (e) => {
+    state.newsQuery = e.target.value;
+    renderNewsAndMops();
+  });
+
+  // Watchlist search & add
+  $("stockSearchInput").addEventListener("input", (e) => {
+    state.selectedSuggestionName = "";
+    clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(() => queryStockAutocomplete(e.target.value), 180);
+  });
+
+  $("stockAutocomplete").addEventListener("click", (e) => {
+    const item = e.target.closest(".autocomplete-item");
+    if (!item) return;
+    $("stockSearchInput").value = item.dataset.acCode;
+    state.selectedSuggestionName = item.dataset.acName;
+    $("stockAutocomplete").classList.remove("open");
+    $("stockNoteInput").focus();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search-wrap")) {
+      $("stockAutocomplete").classList.remove("open");
+    }
+  });
+
+  $("watchlistAddForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = $("stockSearchInput").value.trim();
+    if (!raw) return;
+    const code = raw.split(/\s+/)[0];
+    const note = $("stockNoteInput").value.trim();
+    addToWatchlist(code, state.selectedSuggestionName, note);
+    $("stockSearchInput").value = "";
+    $("stockNoteInput").value = "";
+    state.selectedSuggestionName = "";
+    $("stockAutocomplete").classList.remove("open");
+  });
+
+  // Delegated quick-add & remove watchlist buttons
+  document.addEventListener("click", (e) => {
+    const remBtn = e.target.closest("[data-remove-code]");
+    if (remBtn) {
+      removeFromWatchlist(remBtn.dataset.removeCode);
+      return;
+    }
+    const addBtn = e.target.closest("[data-quick-add]");
+    if (addBtn && !addBtn.disabled) {
+      addToWatchlist(addBtn.dataset.quickAdd, addBtn.dataset.quickName || "");
+    }
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      $("newsSearchInput").focus();
+    } else if (e.key.toLowerCase() === "r") {
+      loadBriefing({ mode: state.mode, refresh: true });
+    } else if (e.key === "Escape") {
+      closeSettingsDrawer();
+    }
+  });
+}
+
+function renderValueScreenTable() {
+  const data = state.valueScreen;
+  const tbody = $("valueTableBody");
+  if (!data) return;
+
+  const meta = data.meta || {};
+  $("valueMetaSub").textContent =
+    `財報 ${meta.financial_period || ""}｜掃描 ${meta.total_listed_scanned || 0} 檔 → 排雷 ${meta.passed_quality_filter || 0} 檔 → 穩健低估 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）`;
+
+  const rows = data[state.activeValueTab] || [];
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">此分類目前無符合條件標的</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((x) => {
+      const v = x.valuations || {};
+      const s = x.scores || {};
+      const watched = state.watchlistCodes.has(x.code);
+      const warnTag = (x.warnings && x.warnings.length)
+        ? `<span class="badge badge-watch" title="${escapeHtml(x.warnings.join("；"))}">留意</span>`
+        : "";
+      const mosCls = v.margin_of_safety_pct >= 15 ? "up" : "flat";
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(x.code)}</span>
+              <span class="stock-name">${escapeHtml(x.name)}</span>
+              ${warnTag}
+            </div>
+          </td>
+          <td><span class="section-sub">${escapeHtml(x.industry)}</span></td>
+          <td class="num">${fmtNum(x.price, 1)}</td>
+          <td class="num" style="font-weight:700;" title="PE估 ${fmtNum(v.v_pe, 1)} / PB估 ${fmtNum(v.v_pb, 1)} / 葛拉漢 ${fmtNum(v.v_graham, 1)} / 殖利率底 ${v.v_div ? fmtNum(v.v_div, 1) : "--"}">${fmtNum(v.intrinsic_value, 1)}</td>
+          <td class="num ${mosCls}" style="font-weight:700;">${fmtNum(v.margin_of_safety_pct, 1)}%</td>
+          <td class="num">${fmtNum(x.pe, 1)} / ${fmtNum(x.pb, 2)}</td>
+          <td class="num">${fmtNum(x.dividend_yield, 1)}%</td>
+          <td class="num">${fmtNum(x.roe_pct, 1)}%</td>
+          <td class="num ${clsSign(x.rev_ytd_yoy_pct)}">${fmtSigned(x.rev_ytd_yoy_pct, 1, "%")}</td>
+          <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+ 追蹤"}
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function loadValueScreen(refresh = false) {
+  try {
+    const url = window.STATIC_MODE ? "./data/tw_value.json" : `/api/value-screen?refresh=${refresh ? "true" : "false"}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.valueScreen = await res.json();
+    renderValueScreenTable();
+  } catch (err) {
+    $("valueMetaSub").textContent = `價值選股載入失敗：${err.message}`;
+  }
+}
+
+function applyPageTheme(theme) {
+  const valid = ["paper", "dark", "slate"].includes(theme) ? theme : "paper";
+  if (valid === "paper") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", valid);
+  }
+  const sel = $("themeSelect");
+  if (sel) sel.value = valid;
+  try {
+    localStorage.setItem("brief_theme", valid);
+  } catch {}
+}
+
+function renderChipScreen() {
+  const data = state.chipScreen;
+  if (!data) return;
+
+  const meta = data.meta || {};
+  const rangeStr = (meta.dates && meta.dates.length >= 2)
+    ? `${meta.dates[meta.dates.length - 1]} ~ ${meta.dates[0]}`
+    : (meta.latest_date || "");
+  $("chipScreenMetaSub").textContent =
+    `區間 ${rangeStr}（近 ${meta.window_days || 5} 交易日）｜掃描 ${meta.scanned_stocks || 0} 檔活躍上市股｜價值×籌碼共振 ${meta.confluence_count || 0} 檔`;
+
+  // Render 5-day sector money flow bars
+  const inflows = data.sector_money_flow?.inflow_top || [];
+  const outflows = data.sector_money_flow?.outflow_top || [];
+  const maxFlow = Math.max(
+    1,
+    ...inflows.map((s) => Math.abs(s.total_5d_yi)),
+    ...outflows.map((s) => Math.abs(s.total_5d_yi))
+  );
+  const renderFlowBars = (items, isIn) =>
+    items
+      .slice(0, 6)
+      .map((s) => {
+        const w = Math.min(100, (Math.abs(s.total_5d_yi) / maxFlow) * 100);
+        return `
+          <div class="sector-row" title="外資 ${fmtSigned(s.foreign_5d_yi, 1, '億')} / 投信 ${fmtSigned(s.trust_5d_yi, 1, '億')}">
+            <span class="sector-name">${escapeHtml(s.industry)}</span>
+            <div class="sector-track">
+              <div class="${isIn ? "sector-fill-up" : "sector-fill-down"}" style="width:${w.toFixed(1)}%"></div>
+            </div>
+            <span class="num ${clsSign(s.total_5d_yi)}" style="text-align:right;font-weight:600;">${fmtSigned(s.total_5d_yi, 1, "億")}</span>
+          </div>`;
+      })
+      .join("");
+
+  $("chipFlowInTop").innerHTML = renderFlowBars(inflows, true) || `<div class="empty-state">無資料</div>`;
+  $("chipFlowOutTop").innerHTML = renderFlowBars(outflows, false) || `<div class="empty-state">無資料</div>`;
+
+  // Render selected bucket table
+  const tab = state.activeChipScreenTab;
+  const rows = data[tab] || [];
+  const tbody = $("chipScreenBody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-state">此籌碼選股池目前無符合條件標的</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((x) => {
+      const watched = state.watchlistCodes.has(x.code);
+      const valCell = x.value
+        ? `<span class="mono">${fmtNum(x.value.intrinsic_value, 1)}</span> <span class="num ${x.value.margin_of_safety_pct >= 10 ? "up" : "flat"}" style="font-size:12px;">(${fmtNum(x.value.margin_of_safety_pct, 1)}%)</span>`
+        : `<span class="section-sub">—</span>`;
+      const scoreCell = tab === "value_chip_confluence" && x.confluence_score !== null
+        ? `<strong>${fmtNum(x.confluence_score, 1)}</strong> <span class="section-sub">(籌${fmtNum(x.chip_score, 0)})</span>`
+        : `<strong>${fmtNum(x.chip_score, 1)}</strong>`;
+      const sigHtml = (x.signals || [])
+        .slice(0, 2)
+        .map((s) => `<span class="badge ${s.includes("土洋") || s.includes("融資減") ? "badge-watch" : "badge-tag"}">${escapeHtml(s)}</span>`)
+        .join(" ");
+      const marginCls = x.margin_diff < 0 ? "up" : x.margin_diff > 200 ? "down" : "flat";
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(x.code)}</span>
+              <span class="stock-name">${escapeHtml(x.name)}</span>
+            </div>
+          </td>
+          <td><span class="section-sub">${escapeHtml(x.industry)}</span></td>
+          <td class="num ${clsSign(x.change_pct)}">${fmtNum(x.price, 1)}</td>
+          <td class="num">${valCell}</td>
+          <td class="num ${clsSign(x.foreign_5d_yi)}">${fmtSigned(x.foreign_5d_yi, 1)}</td>
+          <td class="num ${clsSign(x.trust_5d_yi)}">${fmtSigned(x.trust_5d_yi, 1)}</td>
+          <td class="num ${clsSign(x.total_5d_yi)}" style="font-weight:700;">${fmtSigned(x.total_5d_yi, 1)}</td>
+          <td class="num"><span class="mono">${x.total_streak}日</span> · <span class="section-sub">${fmtNum(x.inst_dom_1d_pct, 0)}%</span></td>
+          <td class="num ${marginCls}">${fmtIntSigned(x.margin_diff)}張</td>
+          <td class="num">${scoreCell}</td>
+          <td>${sigHtml || `<span class="section-sub">—</span>`}</td>
+          <td class="num">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+ 追蹤"}
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+async function loadChipScreen(refresh = false) {
+  try {
+    const url = window.STATIC_MODE ? "./data/tw_chips.json" : `/api/chip-screen?refresh=${refresh ? "true" : "false"}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.chipScreen = await res.json();
+    renderChipScreen();
+  } catch (err) {
+    $("chipScreenMetaSub").textContent = `籌碼選股載入失敗：${err.message}`;
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  try {
+    applyPageTheme(localStorage.getItem("brief_theme") || "paper");
+  } catch {
+    applyPageTheme("paper");
+  }
+  $("themeSelect")?.addEventListener("change", (e) => {
+    applyPageTheme(e.target.value);
+    const label = e.target.options[e.target.selectedIndex]?.text || "";
+    showToast(`已切換為${label}`);
+  });
+  bindEvents();
+  $("valueTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("valueTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeValueTab = btn.dataset.tab;
+    renderValueScreenTable();
+  });
+  $("exportValueMdBtn").addEventListener("click", () => {
+    window.open("/api/export/value-markdown?save=true", "_blank");
+  });
+  $("chipScreenTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("chipScreenTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeChipScreenTab = btn.dataset.tab;
+    renderChipScreen();
+  });
+  $("exportChipMdBtn").addEventListener("click", () => {
+    window.open("/api/export/chip-markdown?save=true", "_blank");
+  });
+  loadBriefing({ mode: "auto", refresh: false });
+  loadValueScreen(false);
+  loadChipScreen(false);
+});
