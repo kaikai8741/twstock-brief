@@ -9,13 +9,18 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.fetchers.http_client import fetch_json, parse_float, roc_to_iso
-from app.fetchers.twse import fetch_institutional_stocks, fetch_twse_all_stocks
+from app.fetchers.twse import (
+    _fetch_twse_rwd_with_date_fallback,
+    fetch_institutional_stocks,
+    fetch_twse_all_stocks,
+)
 from app.storage import read_cache, read_stale_cache, write_cache
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
 TWSE_BWIBBU_URL = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
 TWSE_BWIBBU_HIST_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d"
+TWSE_BWIBBU_RWD_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?selectType=ALL&response=json"
 TWSE_REVENUE_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"
 TWSE_INCOME_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap14_L"
 TWSE_MARGINS_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap17_L"
@@ -28,9 +33,32 @@ ANALYST_EST_CACHE_KEY = "tw_yahoo_analyst_estimates"
 
 
 def fetch_bwibbu() -> dict[str, dict[str, Any]]:
-    """Fetch daily P/E, P/B, and Dividend Yield for all TWSE stocks."""
-    rows = fetch_json(TWSE_BWIBBU_URL, timeout=15.0)
+    """Fetch daily P/E, P/B, and Dividend Yield (preferring same-day RWD BWIBBU_d)."""
     out: dict[str, dict[str, Any]] = {}
+    try:
+        rwd = _fetch_twse_rwd_with_date_fallback(TWSE_BWIBBU_RWD_URL)
+        if isinstance(rwd, dict) and rwd.get("stat") == "OK" and rwd.get("data"):
+            date_iso = roc_to_iso(rwd.get("date", ""))
+            for row in rwd["data"]:
+                if len(row) < 7:
+                    continue
+                code = str(row[0]).strip()
+                if not code:
+                    continue
+                out[code] = {
+                    "code": code,
+                    "name": str(row[1]).strip(),
+                    "date": date_iso,
+                    "pe": parse_float(row[5], 0.0),
+                    "pb": parse_float(row[6], 0.0),
+                    "dividend_yield": parse_float(row[3], 0.0),
+                }
+            if out:
+                return out
+    except Exception:
+        pass
+
+    rows = fetch_json(TWSE_BWIBBU_URL, timeout=15.0)
     for row in rows or []:
         code = str(row.get("Code", "")).strip()
         if not code:

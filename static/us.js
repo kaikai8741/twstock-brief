@@ -4,6 +4,7 @@
 
 const usState = {
   mode: "auto",
+  activeView: "overview",
   briefing: null,
   valueScreen: null,
   activeMoverTab: "mega_tech",
@@ -16,10 +17,12 @@ const usState = {
   usColorMode: true, // true = Green Up / Red Down; false = Taiwan Red Up / Green Down
 };
 
+const US_VALID_VIEWS = ["overview", "value", "news"];
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg, duration = 2600) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(showToast._t);
@@ -27,8 +30,29 @@ function showToast(msg, duration = 2600) {
 }
 
 function setLoading(flag) {
-  $("loadingBar").classList.toggle("active", flag);
-  $("usRefreshBtn").disabled = flag;
+  $("loadingBar")?.classList.toggle("active", flag);
+}
+
+function switchUsPrimaryView(view, { updateHash = true, scrollTop = false } = {}) {
+  const target = US_VALID_VIEWS.includes(view) ? view : "overview";
+  usState.activeView = target;
+
+  document.querySelectorAll("#usPrimaryViewNav .subnav-btn").forEach((btn) => {
+    const isAct = btn.dataset.view === target;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", isAct ? "true" : "false");
+  });
+
+  US_VALID_VIEWS.forEach((v) => {
+    $(`us-view-${v}`)?.classList.toggle("active", v === target);
+  });
+
+  if (updateHash && window.location.hash !== `#${target}`) {
+    history.replaceState(null, "", `#${target}`);
+  }
+  if (scrollTop) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
 }
 
 function clsSign(v) {
@@ -78,24 +102,27 @@ function renderSparkline(points, trend) {
 function applyColorScheme(isUsColors) {
   usState.usColorMode = isUsColors;
   document.body.classList.toggle("us-colors", isUsColors);
-  $("colorToggleBtn").textContent = isUsColors ? "美股綠漲紅跌" : "台股紅漲綠跌";
+  const btn = $("colorToggleBtn");
+  if (btn) btn.textContent = isUsColors ? "美股綠漲紅跌" : "台股紅漲綠跌";
   try {
     localStorage.setItem("us_color_mode", isUsColors ? "us" : "tw");
   } catch {}
 }
 
 function applyUsModeOrder(mode) {
-  const container = $("usBriefingContainer");
-  const order =
-    mode === "premarket"
-      ? ["usErrorNotice", "us-sec-summary", "us-sec-macro", "us-sec-indices", "us-sec-watchlist", "us-sec-news", "us-sec-value", "us-sec-movers"]
-      : ["usErrorNotice", "us-sec-summary", "us-sec-indices", "us-sec-macro", "us-sec-watchlist", "us-sec-value", "us-sec-movers", "us-sec-news"];
-  for (const id of order) {
-    const node = $(id);
-    if (node) container.appendChild(node);
+  const overview = $("us-view-overview");
+  if (overview) {
+    const order =
+      mode === "premarket"
+        ? ["us-sec-summary", "us-sec-macro", "us-sec-indices", "us-sec-watchlist", "us-sec-movers"]
+        : ["us-sec-summary", "us-sec-indices", "us-sec-macro", "us-sec-movers", "us-sec-watchlist"];
+    for (const id of order) {
+      const node = $(id);
+      if (node && node.parentElement === overview) overview.appendChild(node);
+    }
   }
-  $("usModePremarketBtn").classList.toggle("active", mode === "premarket");
-  $("usModePostmarketBtn").classList.toggle("active", mode === "postmarket");
+  $("usModePremarketBtn")?.classList.toggle("active", mode === "premarket");
+  $("usModePostmarketBtn")?.classList.toggle("active", mode === "postmarket");
 }
 
 function renderUsMeta(meta) {
@@ -215,7 +242,7 @@ function renderUsWatchlist(watchlist) {
             ${w.note ? `<div class="section-sub">${escapeHtml(w.note)}</div>` : ""}
             ${links ? `<div class="watchlist-sub-alerts">${links}</div>` : (!w.note ? `<span class="section-sub">—</span>` : "")}
           </td>
-          <td class="num"><button class="btn btn-ghost btn-sm" data-us-remove="${escapeHtml(w.code)}">移除</button></td>
+          <td class="num local-only"><button class="btn btn-ghost btn-sm" data-us-remove="${escapeHtml(w.code)}">移除</button></td>
         </tr>`;
     })
     .join("");
@@ -245,7 +272,7 @@ function renderUsMovers() {
           <td class="num ${r.volume_ratio >= 1.3 ? "up" : ""}">${r.volume_ratio ? r.volume_ratio.toFixed(2) + "x" : "--"}</td>
           <td class="num">${r.pe ? fmtNum(r.pe, 1) : "--"}</td>
           <td class="num">$${fmtNum(r.market_cap_b, 0)}B</td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-us-add="${escapeHtml(r.symbol)}" data-us-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+"}
             </button>
@@ -261,6 +288,39 @@ function renderUsValueTable() {
   if (!data) return;
   const meta = data.meta || {};
   $("usValueMetaSub").textContent = `掃描 ${meta.universe_scanned || 0} 檔標普藍籌 → 排雷通過 ${meta.passed_quality_filter || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 10}%）`;
+
+  const valBadge = $("usNavBadgeValue");
+  if (valBadge && meta.undervalued_count > 0) {
+    valBadge.textContent = meta.undervalued_count;
+    valBadge.style.display = "inline-flex";
+  }
+
+  const kpiStrip = $("usValueKpiStrip");
+  if (kpiStrip) {
+    kpiStrip.innerHTML = `
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">具安全邊際標的</div>
+        <div class="kpi-pill-value up">${meta.undervalued_count || 0} 檔</div>
+        <div class="kpi-pill-sub">安全邊際 MoS ≥ ${meta.min_mos_pct || 10}%</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">掃描標普藍籌股池</div>
+        <div class="kpi-pill-value">${meta.universe_scanned || 0} 檔</div>
+        <div class="kpi-pill-sub">涵蓋美股 11 大 GICS 產業</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">通過品質排雷</div>
+        <div class="kpi-pill-value">${meta.passed_quality_filter || 0} 檔</div>
+        <div class="kpi-pill-sub">ROE / 自由現金流 / 營益率檢核</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">更新基準時間</div>
+        <div class="kpi-pill-value" style="font-size:17px;">${escapeHtml((meta.fetched_at || "--").slice(0, 16))}</div>
+        <div class="kpi-pill-sub">FCF × 前瞻 PE 四重估值</div>
+      </div>
+    `;
+  }
+
   const rows = data[usState.activeValueTab] || [];
   if (!rows.length) {
     tbody.innerHTML = `<tr><td colspan="12" class="empty-state">此分類目前無符合條件標的</td></tr>`;
@@ -292,7 +352,7 @@ function renderUsValueTable() {
           <td class="num ${clsSign(x.revenue_growth_pct || 0)}">${rg}</td>
           <td class="num">${fcfy}</td>
           <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-us-add="${escapeHtml(x.symbol)}" data-us-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+ 追蹤"}
             </button>
@@ -305,6 +365,11 @@ function renderUsValueTable() {
 function renderUsNews() {
   if (!usState.briefing) return;
   let items = usState.briefing.news.all_news || [];
+  const newsBadge = $("usNavBadgeNews");
+  if (newsBadge && items.length > 0) {
+    newsBadge.textContent = items.length;
+    newsBadge.style.display = "inline-flex";
+  }
   const tab = usState.activeNewsTab;
   if (tab === "watchlist") items = items.filter((n) => n.is_watchlist);
   else if (tab === "ai") items = items.filter((n) => (n.tags || []).includes("AI/半導體"));
@@ -415,8 +480,8 @@ async function removeUsWatchlist(code) {
 
 async function queryUsAutocomplete(q) {
   const box = $("usStockAutocomplete");
-  if (!q.trim()) {
-    box.classList.remove("open");
+  if (!box || !q.trim()) {
+    box?.classList.remove("open");
     return;
   }
   try {
@@ -443,41 +508,24 @@ async function queryUsAutocomplete(q) {
 }
 
 function bindUsEvents() {
-  $("usModePremarketBtn").addEventListener("click", () => loadUsBriefing({ mode: "premarket", refresh: false }));
-  $("usModePostmarketBtn").addEventListener("click", () => loadUsBriefing({ mode: "postmarket", refresh: false }));
-  $("usRefreshBtn").addEventListener("click", () => {
-    loadUsBriefing({ mode: usState.mode, refresh: true });
-    loadUsValueScreen(true);
-  });
-  $("colorToggleBtn").addEventListener("click", () => applyColorScheme(!usState.usColorMode));
-  $("usCopyMdBtn").addEventListener("click", async () => {
-    try {
-      const text = await (await fetch(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}`)).text();
-      await navigator.clipboard.writeText(text);
-      showToast("已複製美股 Markdown 日報");
-    } catch {
-      window.open(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}`, "_blank");
-    }
-  });
-  $("usDownloadMdBtn").addEventListener("click", async () => {
-    const text = await (await fetch(`/api/us/export/markdown?mode=${encodeURIComponent(usState.mode)}&save=true`)).text();
-    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `usstock_${usState.briefing?.meta?.trading_date || "today"}_${usState.mode}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("已下載美股 Markdown 日報");
-  });
-  $("usExportHtmlBtn").addEventListener("click", () => {
-    window.open(`/api/us/export/html?mode=${encodeURIComponent(usState.mode)}&save=true`, "_blank");
-  });
-  $("usExportValueMdBtn").addEventListener("click", () => {
-    window.open("/api/us/export/value-markdown?save=true", "_blank");
+  $("usModePremarketBtn")?.addEventListener("click", () => loadUsBriefing({ mode: "premarket", refresh: false }));
+  $("usModePostmarketBtn")?.addEventListener("click", () => loadUsBriefing({ mode: "postmarket", refresh: false }));
+  $("colorToggleBtn")?.addEventListener("click", () => applyColorScheme(!usState.usColorMode));
+
+  $("usPrimaryViewNav")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".subnav-btn");
+    if (!btn) return;
+    switchUsPrimaryView(btn.dataset.view, { updateHash: true, scrollTop: true });
   });
 
-  $("usMoverTabs").addEventListener("click", (e) => {
+  window.addEventListener("hashchange", () => {
+    const hashView = window.location.hash.replace(/^#/, "");
+    if (US_VALID_VIEWS.includes(hashView) && hashView !== usState.activeView) {
+      switchUsPrimaryView(hashView, { updateHash: false, scrollTop: true });
+    }
+  });
+
+  $("usMoverTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("usMoverTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -486,7 +534,7 @@ function bindUsEvents() {
     renderUsMovers();
   });
 
-  $("usValueTabs").addEventListener("click", (e) => {
+  $("usValueTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("usValueTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -495,7 +543,7 @@ function bindUsEvents() {
     renderUsValueTable();
   });
 
-  $("usNewsTabs").addEventListener("click", (e) => {
+  $("usNewsTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("usNewsTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -504,18 +552,18 @@ function bindUsEvents() {
     renderUsNews();
   });
 
-  $("usNewsSearchInput").addEventListener("input", (e) => {
+  $("usNewsSearchInput")?.addEventListener("input", (e) => {
     usState.newsQuery = e.target.value;
     renderUsNews();
   });
 
-  $("usStockSearchInput").addEventListener("input", (e) => {
+  $("usStockSearchInput")?.addEventListener("input", (e) => {
     usState.selectedSuggestionName = "";
     clearTimeout(usState.searchTimer);
     usState.searchTimer = setTimeout(() => queryUsAutocomplete(e.target.value), 200);
   });
 
-  $("usStockAutocomplete").addEventListener("click", (e) => {
+  $("usStockAutocomplete")?.addEventListener("click", (e) => {
     const item = e.target.closest(".autocomplete-item");
     if (!item) return;
     $("usStockSearchInput").value = item.dataset.usAcCode;
@@ -525,14 +573,14 @@ function bindUsEvents() {
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".search-wrap")) $("usStockAutocomplete").classList.remove("open");
+    if (!e.target.closest(".search-wrap")) $("usStockAutocomplete")?.classList.remove("open");
     const rem = e.target.closest("[data-us-remove]");
     if (rem) return removeUsWatchlist(rem.dataset.usRemove);
     const add = e.target.closest("[data-us-add]");
     if (add && !add.disabled) return addUsWatchlist(add.dataset.usAdd, add.dataset.usName || "");
   });
 
-  $("usWatchlistAddForm").addEventListener("submit", (e) => {
+  $("usWatchlistAddForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const raw = $("usStockSearchInput").value.trim();
     if (!raw) return;
@@ -545,11 +593,16 @@ function bindUsEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-    if (e.key === "/") {
+    if (e.key === "1") {
+      switchUsPrimaryView("overview", { updateHash: true, scrollTop: true });
+    } else if (e.key === "2") {
+      switchUsPrimaryView("value", { updateHash: true, scrollTop: true });
+    } else if (e.key === "3") {
+      switchUsPrimaryView("news", { updateHash: true, scrollTop: true });
+    } else if (e.key === "/") {
       e.preventDefault();
-      $("usNewsSearchInput").focus();
-    } else if (e.key.toLowerCase() === "r") {
-      loadUsBriefing({ mode: usState.mode, refresh: true });
+      switchUsPrimaryView("news", { updateHash: true, scrollTop: false });
+      $("usNewsSearchInput")?.focus();
     }
   });
 }
@@ -569,6 +622,9 @@ function applyPageTheme(theme) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (window.STATIC_MODE) {
+    document.body.classList.add("static-mode");
+  }
   try {
     applyPageTheme(localStorage.getItem("brief_theme") || "paper");
   } catch {
@@ -585,6 +641,12 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch {
     applyColorScheme(true);
   }
+
+  const initialHash = window.location.hash.replace(/^#/, "");
+  if (US_VALID_VIEWS.includes(initialHash)) {
+    switchUsPrimaryView(initialHash, { updateHash: false, scrollTop: false });
+  }
+
   bindUsEvents();
   loadUsBriefing({ mode: "auto", refresh: false });
   loadUsValueScreen(false);

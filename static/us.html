@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>美股每日重點戰情室｜US Stock Brief</title>
-  <meta name="description" content="每天 3 分鐘掌握美股五大指數、美債與宏觀風向、11 大類股 ETF 強弱、美股自選股雷達、價值投資估值與重點財經新聞。" />
+  <meta name="description" content="每天 3 分鐘掌握美股五大指數、美債與宏觀風向、11 大類股 ETF 強弱、美股價值投資估值與重點財經新聞。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231D3557'/%3E%3Cpath d='M7 22l6-7 5 4 7-9' fill='none' stroke='%231E9E63' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,202 +17,172 @@
 <body class="us-colors">
   <div id="loadingBar" class="loading-bar" aria-hidden="true"></div>
 
-  <!-- Sticky Editorial Masthead -->
+  <!-- Sticky Editorial Masthead + Primary Sub-Navigation -->
   <header class="masthead">
     <div class="masthead-inner">
       <div class="brand">
-        <nav class="market-nav" aria-label="市場分頁切換">
+        <nav class="market-nav" aria-label="市場切換">
           <a href="/" class="market-nav-link">台股戰情室</a>
           <a href="/us" class="market-nav-link active">美股戰情室</a>
         </nav>
-        <h1>美股每日重點戰情室</h1>
+        <h1>美股戰情室</h1>
         <div class="brand-meta">
           <span id="usTradingDateLabel">資料載入中…</span>
           <span id="usFreshnessLabel"></span>
         </div>
       </div>
 
-      <div class="mode-switch" role="tablist" aria-label="美股日報模式切換">
-        <button id="usModePremarketBtn" class="mode-btn" data-mode="premarket" role="tab">盤前早報</button>
-        <button id="usModePostmarketBtn" class="mode-btn" data-mode="postmarket" role="tab">盤後總整理</button>
-      </div>
+      <div class="masthead-controls">
+        <div class="mode-switch" role="tablist" aria-label="美股日報模式切換">
+          <button id="usModePremarketBtn" class="mode-btn" data-mode="premarket" role="tab">盤前早報</button>
+          <button id="usModePostmarketBtn" class="mode-btn" data-mode="postmarket" role="tab">盤後總整理</button>
+        </div>
 
-      <div class="toolbar">
         <select id="themeSelect" class="theme-select" aria-label="切換頁面主題" title="選擇頁面主題">
-          <option value="paper">主題：晨報淺色</option>
-          <option value="dark">主題：黑底白字</option>
-          <option value="slate">主題：柔和暗灰</option>
+          <option value="paper">晨報淺色</option>
+          <option value="dark">黑底白字</option>
+          <option value="slate">柔和暗灰</option>
         </select>
-        <button id="colorToggleBtn" class="btn" title="切換美股綠漲紅跌或台股紅漲綠跌色彩">綠漲紅跌</button>
-        <button id="usRefreshBtn" class="btn" title="強制重新抓取最新美股資料 (快捷鍵 R)">重新整理</button>
-        <button id="usCopyMdBtn" class="btn">複製 Markdown</button>
-        <button id="usExportHtmlBtn" class="btn">列印版 HTML</button>
+
+        <button id="colorToggleBtn" class="btn btn-sm" title="切換美股綠漲紅跌或台股紅漲綠跌色彩">綠漲紅跌</button>
       </div>
+    </div>
+
+    <!-- Primary Feature Tabs -->
+    <div class="subnav-wrap">
+      <nav id="usPrimaryViewNav" class="subnav" role="tablist" aria-label="美股主功能分頁">
+        <button class="subnav-btn active" data-view="overview" role="tab" aria-selected="true">
+          <span>盤勢總覽</span>
+        </button>
+        <button class="subnav-btn" data-view="value" role="tab" aria-selected="false">
+          <span>美股價值選股</span>
+          <span id="usNavBadgeValue" class="subnav-count" style="display:none;"></span>
+        </button>
+        <button class="subnav-btn" data-view="news" role="tab" aria-selected="false">
+          <span>美股新聞</span>
+          <span id="usNavBadgeNews" class="subnav-count" style="display:none;"></span>
+        </button>
+      </nav>
     </div>
   </header>
 
   <main id="usBriefingContainer" class="page-shell">
     <div id="usErrorNotice" class="notice-bar" role="status"></div>
 
-    <!-- 1. 3-Minute US Executive Summary -->
-    <section id="us-sec-summary" class="section-card summary-hero" aria-label="美股 3 分鐘重點解讀">
-      <div class="summary-top">
-        <div>
-          <div class="summary-kicker">
-            <span id="usSentimentBadge" class="sentiment-tag sentiment-neutral">載入中</span>
-            <span id="usSummarySourceLabel">美股結構化智慧分析引擎</span>
+    <!-- ================= TAB 1: 盤勢總覽 ================= -->
+    <div id="us-view-overview" class="view-pane active" role="tabpanel">
+      <!-- 1. 3-Minute US Executive Summary -->
+      <section id="us-sec-summary" class="section-card summary-hero" aria-label="美股 3 分鐘重點解讀">
+        <div class="summary-top">
+          <div>
+            <div class="summary-kicker">
+              <span id="usSentimentBadge" class="sentiment-tag sentiment-neutral">載入中</span>
+              <span id="usSummarySourceLabel">美股結構化智慧分析引擎</span>
+            </div>
+            <h2 id="usSummaryHeadline" class="summary-headline">正在整理今日美股重點資訊…</h2>
           </div>
-          <h2 id="usSummaryHeadline" class="summary-headline">正在整理今日美股重點資訊…</h2>
-        </div>
-        <div class="toolbar">
-          <button id="usDownloadMdBtn" class="btn btn-sm">下載 .md</button>
-        </div>
-      </div>
-
-      <div class="summary-grid">
-        <ul id="usSummaryBullets" class="summary-bullets"></ul>
-        <aside class="checklist-box">
-          <h3 class="checklist-title">美股速讀觀察清單</h3>
-          <ul id="usSummaryChecklist" class="checklist-list"></ul>
-        </aside>
-      </div>
-    </section>
-
-    <!-- 2. US Five Major Indices -->
-    <section id="us-sec-indices" class="section-card" aria-label="美股五大指數">
-      <div class="section-header">
-        <div class="section-title-group">
-          <h2 class="section-title">美股五大指數總覽</h2>
-          <span class="section-sub">S&amp;P 500、那斯達克、道瓊、費半與羅素 2000（含近 12 日走勢）</span>
-        </div>
-      </div>
-      <div id="usIndicesGrid" class="us-kpi-grid"></div>
-    </section>
-
-    <!-- 3. Macro & Cross-Asset Compass -->
-    <section id="us-sec-macro" class="section-card" aria-label="債息與宏觀跨資產風向">
-      <div class="section-header">
-        <div class="section-title-group">
-          <h2 class="section-title">債息與跨資產宏觀風向</h2>
-          <span class="section-sub">10 年美債殖利率、美元指數、VIX、原油、黃金、比特幣與台幣匯率</span>
-        </div>
-      </div>
-      <div id="usMacroGrid" class="global-strip"></div>
-    </section>
-
-    <!-- 4. US Watchlist Radar -->
-    <section id="us-sec-watchlist" class="section-card" aria-label="美股自選股雷達">
-      <div class="section-header">
-        <div class="section-title-group">
-          <h2 class="section-title">美股自選股雷達</h2>
-          <span class="section-sub">獨立儲存於美股清單，即時追蹤報價、PE/FwdPE、52週位階與相關新聞</span>
         </div>
 
-        <form id="usWatchlistAddForm" class="watchlist-add-bar" autocomplete="off">
-          <div class="search-wrap">
-            <input id="usStockSearchInput" class="input" type="text" placeholder="輸入美股代號或名稱（如 COST、LLY、PLTR）" />
-            <div id="usStockAutocomplete" class="autocomplete-list"></div>
-          </div>
-          <input id="usStockNoteInput" class="input" style="width:150px;" type="text" placeholder="備註（選填）" />
-          <button type="submit" class="btn btn-primary">加入美股追蹤</button>
-        </form>
-      </div>
-
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>代號 / 公司</th>
-              <th class="num">股價(USD)</th>
-              <th class="num">漲跌幅</th>
-              <th class="num">PE / FwdPE</th>
-              <th class="num">殖利率</th>
-              <th class="num">市值($B)</th>
-              <th class="num">量比 / 52W位階</th>
-              <th>相關新聞與備註</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="usWatchlistBody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 5. US Value Investing Screener Radar -->
-    <section id="us-sec-value" class="section-card" aria-label="美股價值投資選股雷達">
-      <div class="section-header">
-        <div class="section-title-group">
-          <h2 class="section-title">美股價值投資選股雷達（FCF 自由現金流 × 四重估值）</h2>
-          <span id="usValueMetaSub" class="section-sub">正在掃描 88 檔標普藍籌與科技龍頭基本面…</span>
+        <div class="summary-grid">
+          <ul id="usSummaryBullets" class="summary-bullets"></ul>
+          <aside class="checklist-box">
+            <h3 class="checklist-title">美股速讀觀察清單</h3>
+            <ul id="usSummaryChecklist" class="checklist-list"></ul>
+          </aside>
         </div>
-        <div class="feed-controls">
-          <div class="tab-bar" id="usValueTabs" role="tablist">
-            <button class="tab-btn active" data-tab="buffett_picks">巴菲特品質價值</button>
-            <button class="tab-btn" data-tab="defensive_picks">葛拉漢低估值高息</button>
-            <button class="tab-btn" data-tab="garp_picks">GARP 成長價值</button>
-            <button class="tab-btn" data-tab="moat_watchlist">寬護城河等回檔</button>
-          </div>
-          <button id="usExportValueMdBtn" class="btn btn-sm">匯出美股估值 .md</button>
-        </div>
-      </div>
+      </section>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>代號 / 公司</th>
-              <th>產業</th>
-              <th class="num">現價(USD)</th>
-              <th class="num">綜合內在價</th>
-              <th class="num">安全邊際</th>
-              <th class="num">PE / FwdPE</th>
-              <th class="num">殖利率</th>
-              <th class="num">ROE</th>
-              <th class="num">營收成長</th>
-              <th class="num">FCF殖利率</th>
-              <th class="num">總分(Q/V)</th>
-              <th class="num">追蹤</th>
-            </tr>
-          </thead>
-          <tbody id="usValueTableBody">
-            <tr><td colspan="12" class="empty-state">正在計算標普藍籌四重估值與安全邊際…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 6. 11 SPDR Sectors & US Movers -->
-    <section id="us-sec-movers" class="two-col" aria-label="美股 11 大類股與強弱勢異動股">
-      <div class="section-card">
+      <!-- 2. US Five Major Indices -->
+      <section id="us-sec-indices" class="section-card" aria-label="美股五大指數">
         <div class="section-header">
           <div class="section-title-group">
-            <h2 class="section-title">美股 11 大類股 ETF 強弱</h2>
-            <span class="section-sub">SPDR GICS 全類股資金輪動</span>
+            <h2 class="section-title">美股五大指數總覽</h2>
+            <span class="section-sub">S&amp;P 500、那斯達克、道瓊、費半與羅素 2000（含近 12 日走勢）</span>
           </div>
         </div>
-        <div class="sector-columns">
-          <div>
-            <h3 class="sector-col-title up">領漲強勢類股</h3>
-            <div id="usSectorsTop" class="sector-list"></div>
-          </div>
-          <div>
-            <h3 class="sector-col-title down">相對弱勢類股</h3>
-            <div id="usSectorsBottom" class="sector-list"></div>
-          </div>
-        </div>
-      </div>
+        <div id="usIndicesGrid" class="us-kpi-grid"></div>
+      </section>
 
-      <div class="section-card">
+      <!-- 3. Macro & Cross-Asset Compass -->
+      <section id="us-sec-macro" class="section-card" aria-label="債息與宏觀跨資產風向">
         <div class="section-header">
           <div class="section-title-group">
-            <h2 class="section-title">美股權值與異動焦點</h2>
+            <h2 class="section-title">債息與跨資產宏觀風向</h2>
+            <span class="section-sub">10 年美債殖利率、美元指數、VIX、原油、黃金、比特幣與台幣匯率</span>
           </div>
-          <div class="tab-bar" id="usMoverTabs" role="tablist">
-            <button class="tab-btn active" data-tab="mega_tech">七巨頭 + AI</button>
-            <button class="tab-btn" data-tab="strong">今日強勢</button>
-            <button class="tab-btn" data-tab="weak">今日弱勢</button>
-            <button class="tab-btn" data-tab="unusual_vol">異常放量</button>
+        </div>
+        <div id="usMacroGrid" class="global-strip"></div>
+      </section>
+
+      <!-- 4. 11 SPDR Sectors & US Movers -->
+      <section id="us-sec-movers" class="two-col" aria-label="美股 11 大類股與強弱勢異動股">
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title-group">
+              <h2 class="section-title">美股 11 大類股 ETF 強弱</h2>
+              <span class="section-sub">SPDR GICS 全類股資金輪動</span>
+            </div>
           </div>
+          <div class="sector-columns">
+            <div>
+              <h3 class="sector-col-title up">領漲強勢類股</h3>
+              <div id="usSectorsTop" class="sector-list"></div>
+            </div>
+            <div>
+              <h3 class="sector-col-title down">相對弱勢類股</h3>
+              <div id="usSectorsBottom" class="sector-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title-group">
+              <h2 class="section-title">美股權值與異動焦點</h2>
+            </div>
+            <div class="tab-bar" id="usMoverTabs" role="tablist">
+              <button class="tab-btn active" data-tab="mega_tech">七巨頭 + AI</button>
+              <button class="tab-btn" data-tab="strong">今日強勢</button>
+              <button class="tab-btn" data-tab="weak">今日弱勢</button>
+              <button class="tab-btn" data-tab="unusual_vol">異常放量</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>代號 / 公司</th>
+                  <th class="num">股價(USD)</th>
+                  <th class="num">漲跌幅</th>
+                  <th class="num">量比(vs均量)</th>
+                  <th class="num">PE</th>
+                  <th class="num">市值($B)</th>
+                  <th class="num local-only">追蹤</th>
+                </tr>
+              </thead>
+              <tbody id="usMoverTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. US Watchlist Radar -->
+      <section id="us-sec-watchlist" class="section-card" aria-label="美股自選股雷達">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">重點權值與美股自選雷達</h2>
+            <span class="section-sub">即時追蹤報價、PE/FwdPE、52 週位階與相關新聞</span>
+          </div>
+
+          <form id="usWatchlistAddForm" class="watchlist-add-bar local-only" autocomplete="off">
+            <div class="search-wrap">
+              <input id="usStockSearchInput" class="input" type="text" placeholder="輸入美股代號或名稱（如 COST、LLY、PLTR）" />
+              <div id="usStockAutocomplete" class="autocomplete-list"></div>
+            </div>
+            <input id="usStockNoteInput" class="input" style="width:150px;" type="text" placeholder="備註（選填）" />
+            <button type="submit" class="btn btn-primary">加入美股追蹤</button>
+          </form>
         </div>
 
         <div class="table-wrap">
@@ -222,38 +192,86 @@
                 <th>代號 / 公司</th>
                 <th class="num">股價(USD)</th>
                 <th class="num">漲跌幅</th>
-                <th class="num">量比(vs均量)</th>
-                <th class="num">PE</th>
+                <th class="num">PE / FwdPE</th>
+                <th class="num">殖利率</th>
                 <th class="num">市值($B)</th>
-                <th class="num">追蹤</th>
+                <th class="num">量比 / 52W位階</th>
+                <th>相關新聞與備註</th>
+                <th class="local-only"></th>
               </tr>
             </thead>
-            <tbody id="usMoverTableBody"></tbody>
+            <tbody id="usWatchlistBody"></tbody>
           </table>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
 
-    <!-- 7. US Financial News -->
-    <section id="us-sec-news" class="section-card" aria-label="美股重點財經新聞">
-      <div class="section-header">
-        <div class="section-title-group">
-          <h2 class="section-title">美股重點財經新聞</h2>
-          <span id="usNewsCountSub" class="section-sub">自動標記美股自選股相關新聞</span>
-        </div>
+    <!-- ================= TAB 2: 美股價值選股 ================= -->
+    <div id="us-view-value" class="view-pane" role="tabpanel">
+      <div id="usValueKpiStrip" class="page-kpi-grid"></div>
 
-        <div class="feed-controls">
-          <div class="tab-bar" id="usNewsTabs" role="tablist">
-            <button class="tab-btn active" data-tab="all">全部美股新聞</button>
-            <button class="tab-btn" data-tab="watchlist">自選相關</button>
-            <button class="tab-btn" data-tab="ai">AI / 半導體</button>
-            <button class="tab-btn" data-tab="macro">聯準會 / 總經</button>
+      <section id="us-sec-value" class="section-card" aria-label="美股價值投資選股雷達">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">美股價值投資選股雷達（FCF 自由現金流 × 四重估值）</h2>
+            <span id="usValueMetaSub" class="section-sub">正在掃描標普藍籌與科技龍頭基本面…</span>
           </div>
-          <input id="usNewsSearchInput" class="input feed-search" type="search" placeholder="篩選美股新聞（快捷鍵 /）" />
+          <div class="tab-bar" id="usValueTabs" role="tablist">
+            <button class="tab-btn active" data-tab="buffett_picks">巴菲特品質價值</button>
+            <button class="tab-btn" data-tab="defensive_picks">葛拉漢低估值高息</button>
+            <button class="tab-btn" data-tab="garp_picks">GARP 成長價值</button>
+            <button class="tab-btn" data-tab="moat_watchlist">寬護城河等回檔</button>
+          </div>
         </div>
-      </div>
-      <div id="usNewsFeedList" class="feed-list"></div>
-    </section>
+
+        <div class="table-wrap">
+          <table class="data-table data-table-spacious">
+            <thead>
+              <tr>
+                <th>代號 / 公司</th>
+                <th>產業</th>
+                <th class="num">現價(USD)</th>
+                <th class="num">綜合內在價</th>
+                <th class="num">安全邊際</th>
+                <th class="num">PE / FwdPE</th>
+                <th class="num">殖利率</th>
+                <th class="num">ROE</th>
+                <th class="num">營收成長</th>
+                <th class="num">FCF殖利率</th>
+                <th class="num">總分(Q/V)</th>
+                <th class="num local-only">追蹤</th>
+              </tr>
+            </thead>
+            <tbody id="usValueTableBody">
+              <tr><td colspan="12" class="empty-state">正在計算標普藍籌四重估值與安全邊際…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= TAB 3: 美股新聞 ================= -->
+    <div id="us-view-news" class="view-pane" role="tabpanel">
+      <section id="us-sec-news" class="section-card" aria-label="美股重點財經新聞">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">美股重點財經新聞</h2>
+            <span id="usNewsCountSub" class="section-sub">自動標記美股自選股相關新聞</span>
+          </div>
+
+          <div class="feed-controls">
+            <div class="tab-bar" id="usNewsTabs" role="tablist">
+              <button class="tab-btn active" data-tab="all">全部美股新聞</button>
+              <button class="tab-btn" data-tab="watchlist">自選相關</button>
+              <button class="tab-btn" data-tab="ai">AI / 半導體</button>
+              <button class="tab-btn" data-tab="macro">聯準會 / 總經</button>
+            </div>
+            <input id="usNewsSearchInput" class="input feed-search" type="search" placeholder="篩選美股新聞（快捷鍵 /）" />
+          </div>
+        </div>
+        <div id="usNewsFeedList" class="feed-list"></div>
+      </section>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

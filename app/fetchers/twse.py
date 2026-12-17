@@ -17,12 +17,20 @@ TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
 TWSE_MI_INDEX_OPEN_URL = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
 TWSE_FMTQIK_URL = "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK"
+TWSE_FMTQIK_RWD_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json"
 TWSE_STOCK_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TWSE_MOPS_MATERIAL_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap04_L"
 TWSE_BFI82U_URL = "https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json"
 TWSE_T86_URL = "https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json"
 TWSE_MI_MARGN_URL = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?selectType=MS&response=json"
 TWSE_MI_INDEX_RWD_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=MS&response=json"
+TWSE_MI_INDEX_IND_RWD_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=IND&response=json"
+TWSE_MI_INDEX_ALL_RWD_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?type=ALLBUT0999&response=json"
+
+
+def _is_negative_sign(sign_cell: Any) -> bool:
+    s = str(sign_cell or "")
+    return "-" in s or "－" in s
 
 
 def _fetch_twse_rwd_with_date_fallback(base_url: str, max_lookback_days: int = 5) -> dict[str, Any]:
@@ -49,50 +57,89 @@ def _fetch_twse_rwd_with_date_fallback(base_url: str, max_lookback_days: int = 5
 
 
 def fetch_twse_indices_and_sectors() -> dict[str, Any]:
-    """Fetch TAIEX summary + all 37 TWSE sector indices."""
-    rows = fetch_json(TWSE_MI_INDEX_OPEN_URL, timeout=12.0)
+    """Fetch TAIEX summary + all 37 TWSE sector indices (preferring same-day RWD over OpenAPI)."""
     taiex: dict[str, Any] = {}
     sectors: list[dict[str, Any]] = []
     date_iso = ""
 
-    for row in rows or []:
-        name = str(row.get("指數", "")).strip()
-        if not date_iso and row.get("日期"):
-            date_iso = roc_to_iso(row.get("日期", ""))
-        close_val = parse_float(row.get("收盤指數"))
-        sign = str(row.get("漲跌", "")).strip()
-        diff = parse_float(row.get("漲跌點數"))
-        if sign == "-" and diff > 0:
-            diff = -diff
-        pct = parse_float(row.get("漲跌百分比"))
-        if sign == "-" and pct > 0:
-            pct = -pct
+    # 1. Primary: same-day real-time TWSE RWD MI_INDEX (type=IND)
+    try:
+        rwd = _fetch_twse_rwd_with_date_fallback(TWSE_MI_INDEX_IND_RWD_URL)
+        if isinstance(rwd, dict) and rwd.get("stat") == "OK":
+            date_iso = roc_to_iso(rwd.get("date", ""))
+            for table in rwd.get("tables", []) or []:
+                title = str(table.get("title", ""))
+                if "價格指數(臺灣證券交易所)" not in title:
+                    continue
+                for row in table.get("data", []) or []:
+                    if len(row) < 5:
+                        continue
+                    name = str(row[0]).strip()
+                    close_val = parse_float(row[1])
+                    neg = _is_negative_sign(row[2])
+                    diff = parse_float(row[3])
+                    if neg and diff > 0:
+                        diff = -diff
+                    pct = parse_float(row[4])
+                    if neg and pct > 0:
+                        pct = -pct
+                    if name == "發行量加權股價指數":
+                        taiex = {
+                            "name": "加權指數",
+                            "code": "TAIEX",
+                            "date": date_iso,
+                            "close": round(close_val, 2),
+                            "change": round(diff, 2),
+                            "change_pct": round(pct, 2),
+                        }
+                    if "類指數" in name and not name.startswith("未含") and "報酬" not in name:
+                        sectors.append(
+                            {
+                                "name": name.replace("類指數", ""),
+                                "full_name": name,
+                                "close": round(close_val, 2),
+                                "change": round(diff, 2),
+                                "change_pct": round(pct, 2),
+                            }
+                        )
+    except Exception:
+        pass
 
-        if name == "發行量加權股價指數":
-            taiex = {
-                "name": "加權指數",
-                "code": "TAIEX",
-                "date": date_iso,
-                "close": round(close_val, 2),
-                "change": round(diff, 2),
-                "change_pct": round(pct, 2),
-            }
-        elif "類指數" in name and not name.startswith("未含") and "電子類" not in name[:3] or name == "電子類指數":
-            # Keep clean core sector indices (exclude composite '未含金融...' etc.)
-            if "類指數" in name and not name.startswith(("未含", "臺灣", "化學工業", "生技醫療")):
-                pass
+    # 2. Fallback: TWSE OpenAPI MI_INDEX
+    if not taiex:
+        rows = fetch_json(TWSE_MI_INDEX_OPEN_URL, timeout=12.0)
+        for row in rows or []:
+            name = str(row.get("指數", "")).strip()
+            if not date_iso and row.get("日期"):
+                date_iso = roc_to_iso(row.get("日期", ""))
+            close_val = parse_float(row.get("收盤指數"))
+            neg = _is_negative_sign(row.get("漲跌"))
+            diff = parse_float(row.get("漲跌點數"))
+            if neg and diff > 0:
+                diff = -diff
+            pct = parse_float(row.get("漲跌百分比"))
+            if neg and pct > 0:
+                pct = -pct
 
-        if "類指數" in name and not name.startswith("未含") and "報酬" not in name:
-            short_name = name.replace("類指數", "")
-            sectors.append(
-                {
-                    "name": short_name,
-                    "full_name": name,
+            if name == "發行量加權股價指數":
+                taiex = {
+                    "name": "加權指數",
+                    "code": "TAIEX",
+                    "date": date_iso,
                     "close": round(close_val, 2),
                     "change": round(diff, 2),
                     "change_pct": round(pct, 2),
                 }
-            )
+            if "類指數" in name and not name.startswith("未含") and "報酬" not in name:
+                sectors.append(
+                    {
+                        "name": name.replace("類指數", ""),
+                        "full_name": name,
+                        "close": round(close_val, 2),
+                        "change": round(diff, 2),
+                        "change_pct": round(pct, 2),
+                    }
+                )
 
     # Deduplicate sectors by name
     seen: set[str] = set()
@@ -110,10 +157,50 @@ def fetch_twse_indices_and_sectors() -> dict[str, Any]:
     }
 
 
+def _parse_fmtqik_rwd_rows(rows: list[list[Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in rows or []:
+        if len(row) < 6:
+            continue
+        date_iso = roc_to_iso(row[0])
+        close_val = parse_float(row[4])
+        if not date_iso or close_val <= 0:
+            continue
+        out.append(
+            {
+                "date": date_iso,
+                "close": round(close_val, 2),
+                "change": round(parse_float(row[5]), 2),
+                "trade_value_yi": round(parse_float(row[2]) / 1e8, 2),
+                "volume_lots": int(round(parse_float(row[1]) / 1000.0)),
+            }
+        )
+    return out
+
+
 def fetch_twse_history() -> list[dict[str, Any]]:
-    """Fetch recent daily TAIEX close & turnover (FMTQIK) for sparklines & avg volume."""
-    rows = fetch_json(TWSE_FMTQIK_URL, timeout=12.0)
+    """Fetch recent daily TAIEX close & turnover (FMTQIK) preferring same-day RWD."""
     history: list[dict[str, Any]] = []
+    try:
+        rwd = fetch_json(TWSE_FMTQIK_RWD_URL, timeout=12.0)
+        if isinstance(rwd, dict) and rwd.get("stat") == "OK":
+            history.extend(_parse_fmtqik_rwd_rows(rwd.get("data", [])))
+        if len(history) < 12:
+            now = datetime.now(TAIPEI_TZ)
+            first_of_month = now.replace(day=1)
+            prev_month = (first_of_month - timedelta(days=1)).strftime("%Y%m01")
+            prev_rwd = fetch_json(f"{TWSE_FMTQIK_RWD_URL}&date={prev_month}", timeout=10.0)
+            if isinstance(prev_rwd, dict) and prev_rwd.get("stat") == "OK":
+                prev_rows = _parse_fmtqik_rwd_rows(prev_rwd.get("data", []))
+                seen_dates = {h["date"] for h in history}
+                history = [r for r in prev_rows if r["date"] not in seen_dates] + history
+        history.sort(key=lambda x: x["date"])
+        if history:
+            return history[-15:]
+    except Exception:
+        pass
+
+    rows = fetch_json(TWSE_FMTQIK_URL, timeout=12.0)
     for row in rows or []:
         date_iso = roc_to_iso(row.get("Date", ""))
         close_val = parse_float(row.get("TAIEX"))
@@ -187,9 +274,54 @@ def fetch_twse_breadth_and_turnover() -> dict[str, Any]:
 
 
 def fetch_twse_all_stocks() -> dict[str, dict[str, Any]]:
-    """Fetch daily OHLCV for all TWSE listed stocks."""
-    rows = fetch_json(TWSE_STOCK_DAY_ALL_URL, timeout=15.0)
+    """Fetch daily OHLCV for all TWSE listed stocks (preferring same-day RWD MI_INDEX)."""
     stocks: dict[str, dict[str, Any]] = {}
+
+    # 1. Primary: same-day real-time TWSE RWD MI_INDEX (type=ALLBUT0999)
+    try:
+        rwd = _fetch_twse_rwd_with_date_fallback(TWSE_MI_INDEX_ALL_RWD_URL)
+        if isinstance(rwd, dict) and rwd.get("stat") == "OK":
+            date_iso = roc_to_iso(rwd.get("date", ""))
+            for table in rwd.get("tables", []) or []:
+                title = str(table.get("title", ""))
+                if "每日收盤行情" not in title:
+                    continue
+                for row in table.get("data", []) or []:
+                    if len(row) < 11:
+                        continue
+                    code = str(row[0]).strip()
+                    if not code:
+                        continue
+                    close_p = parse_float(row[8])
+                    change = parse_float(row[10])
+                    if _is_negative_sign(row[9]) and change > 0:
+                        change = -change
+                    prev_close = close_p - change if close_p > 0 else 0.0
+                    change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+                    volume_shares = parse_int(row[2])
+                    trade_value = parse_float(row[4])
+                    stocks[code] = {
+                        "code": code,
+                        "name": str(row[1]).strip(),
+                        "market": "TWSE",
+                        "date": date_iso,
+                        "open": round(parse_float(row[5]), 2),
+                        "high": round(parse_float(row[6]), 2),
+                        "low": round(parse_float(row[7]), 2),
+                        "close": round(close_p, 2),
+                        "change": round(change, 2),
+                        "change_pct": round(change_pct, 2),
+                        "volume_lots": int(round(volume_shares / 1000.0)),
+                        "trade_value_yi": round(trade_value / 1e8, 2),
+                        "transactions": parse_int(row[3]),
+                    }
+            if stocks:
+                return stocks
+    except Exception:
+        pass
+
+    # 2. Fallback: TWSE OpenAPI STOCK_DAY_ALL
+    rows = fetch_json(TWSE_STOCK_DAY_ALL_URL, timeout=15.0)
     for row in rows or []:
         code = str(row.get("Code", "")).strip()
         if not code:

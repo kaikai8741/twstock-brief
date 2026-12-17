@@ -4,6 +4,7 @@
 
 const state = {
   mode: "auto",
+  activeView: "overview",
   briefing: null,
   valueScreen: null,
   chipScreen: null,
@@ -18,10 +19,12 @@ const state = {
   selectedSuggestionName: "",
 };
 
+const VALID_VIEWS = ["overview", "value", "chips", "news"];
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg, duration = 2600) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(showToast._timer);
@@ -29,8 +32,29 @@ function showToast(msg, duration = 2600) {
 }
 
 function setLoading(isLoading) {
-  $("loadingBar").classList.toggle("active", isLoading);
-  $("refreshBtn").disabled = isLoading;
+  $("loadingBar")?.classList.toggle("active", isLoading);
+}
+
+function switchPrimaryView(view, { updateHash = true, scrollTop = false } = {}) {
+  const target = VALID_VIEWS.includes(view) ? view : "overview";
+  state.activeView = target;
+
+  document.querySelectorAll("#primaryViewNav .subnav-btn").forEach((btn) => {
+    const isAct = btn.dataset.view === target;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-selected", isAct ? "true" : "false");
+  });
+
+  VALID_VIEWS.forEach((v) => {
+    $(`view-${v}`)?.classList.toggle("active", v === target);
+  });
+
+  if (updateHash && window.location.hash !== `#${target}`) {
+    history.replaceState(null, "", `#${target}`);
+  }
+  if (scrollTop) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
 }
 
 function clsSign(val) {
@@ -71,8 +95,8 @@ function escapeHtml(str) {
 }
 
 function renderSparkline(svgEl, points, trendPositive) {
-  if (!points || points.length < 2) {
-    svgEl.innerHTML = "";
+  if (!svgEl || !points || points.length < 2) {
+    if (svgEl) svgEl.innerHTML = "";
     return;
   }
   const w = 220;
@@ -95,21 +119,23 @@ function renderSparkline(svgEl, points, trendPositive) {
   `;
 }
 
-/* ---------- Layout Ordering for Pre-Market vs Post-Market ---------- */
+/* ---------- Layout Ordering for Pre-Market vs Post-Market (Overview Tab) ---------- */
 function applyModeOrder(mode) {
-  const container = $("briefingContainer");
-  const order =
-    mode === "premarket"
-      ? ["errorNotice", "sec-summary", "sec-global", "sec-watchlist", "sec-market", "sec-news", "sec-chip-screen", "sec-value", "sec-chips", "sec-movers"]
-      : ["errorNotice", "sec-summary", "sec-market", "sec-chips", "sec-watchlist", "sec-chip-screen", "sec-value", "sec-movers", "sec-news", "sec-global"];
+  const overview = $("view-overview");
+  if (overview) {
+    const order =
+      mode === "premarket"
+        ? ["sec-summary", "sec-global", "sec-market", "sec-watchlist", "sec-movers"]
+        : ["sec-summary", "sec-market", "sec-movers", "sec-watchlist", "sec-global"];
 
-  for (const id of order) {
-    const node = $(id);
-    if (node) container.appendChild(node);
+    for (const id of order) {
+      const node = $(id);
+      if (node && node.parentElement === overview) overview.appendChild(node);
+    }
   }
 
-  $("modePremarketBtn").classList.toggle("active", mode === "premarket");
-  $("modePostmarketBtn").classList.toggle("active", mode === "postmarket");
+  $("modePremarketBtn")?.classList.toggle("active", mode === "premarket");
+  $("modePostmarketBtn")?.classList.toggle("active", mode === "postmarket");
 }
 
 /* ---------- Section Renderers ---------- */
@@ -293,7 +319,7 @@ function renderWatchlist(watchlist) {
             ${noteHtml}
             ${alertLinks ? `<div class="watchlist-sub-alerts">${alertLinks}</div>` : (!w.note ? `<span class="section-sub">無異常重訊</span>` : "")}
           </td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-ghost btn-sm" data-remove-code="${escapeHtml(w.code)}" title="移除自選">移除</button>
           </td>
         </tr>
@@ -358,7 +384,7 @@ function renderChipTable() {
           <td class="num ${clsSign(r.trust_lots)}" style="font-weight:600;">${fmtIntSigned(r.trust_lots)}</td>
           <td class="num ${clsSign(r.dealer_lots)}">${fmtIntSigned(r.dealer_lots)}</td>
           <td class="num ${clsSign(r.total_lots)}">${fmtIntSigned(r.total_lots)}</td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+ 追蹤"}
             </button>
@@ -430,7 +456,7 @@ function renderMoverTable() {
           <td class="num">${r.volume_lots.toLocaleString("en-US")}</td>
           <td class="num">${fmtNum(r.trade_value_yi, 1)}</td>
           <td class="num ${clsSign(r.inst_total_lots)}">${fmtIntSigned(r.inst_total_lots)}</td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+"}
             </button>
@@ -443,6 +469,12 @@ function renderMoverTable() {
 
 function renderNewsAndMops() {
   if (!state.briefing) return;
+  const totalNews = (state.briefing.news?.all_news || []).length;
+  const newsBadge = $("navBadgeNews");
+  if (newsBadge && totalNews > 0) {
+    newsBadge.textContent = totalNews;
+    newsBadge.style.display = "inline-flex";
+  }
   const tab = state.activeNewsTab;
   const q = state.newsQuery.trim().toLowerCase();
   const container = $("newsFeedList");
@@ -745,23 +777,30 @@ async function saveSettingsFromDrawer() {
 
 /* ---------- Event Wiring ---------- */
 function bindEvents() {
-  $("modePremarketBtn").addEventListener("click", () => loadBriefing({ mode: "premarket", refresh: false }));
-  $("modePostmarketBtn").addEventListener("click", () => loadBriefing({ mode: "postmarket", refresh: false }));
-  $("refreshBtn").addEventListener("click", () => loadBriefing({ mode: state.mode, refresh: true }));
-  $("copyMdBtn").addEventListener("click", copyMarkdownReport);
-  $("downloadMdBtn").addEventListener("click", downloadMarkdownReport);
-  $("exportHtmlBtn").addEventListener("click", () => {
-    window.open(`/api/export/html?mode=${encodeURIComponent(state.mode)}&save=true`, "_blank");
+  $("modePremarketBtn")?.addEventListener("click", () => loadBriefing({ mode: "premarket", refresh: false }));
+  $("modePostmarketBtn")?.addEventListener("click", () => loadBriefing({ mode: "postmarket", refresh: false }));
+  $("openSettingsBtn")?.addEventListener("click", openSettingsDrawer);
+  $("closeSettingsBtn")?.addEventListener("click", closeSettingsDrawer);
+  $("drawerBackdrop")?.addEventListener("click", closeSettingsDrawer);
+  $("saveSettingsBtn")?.addEventListener("click", saveSettingsFromDrawer);
+  $("testPushBtn")?.addEventListener("click", triggerPush);
+
+  // Primary View Tabs (Overview / Value / Chips / News)
+  $("primaryViewNav")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".subnav-btn");
+    if (!btn) return;
+    switchPrimaryView(btn.dataset.view, { updateHash: true, scrollTop: true });
   });
-  $("pushNowBtn").addEventListener("click", triggerPush);
-  $("openSettingsBtn").addEventListener("click", openSettingsDrawer);
-  $("closeSettingsBtn").addEventListener("click", closeSettingsDrawer);
-  $("drawerBackdrop").addEventListener("click", closeSettingsDrawer);
-  $("saveSettingsBtn").addEventListener("click", saveSettingsFromDrawer);
-  $("testPushBtn").addEventListener("click", triggerPush);
+
+  window.addEventListener("hashchange", () => {
+    const hashView = window.location.hash.replace(/^#/, "");
+    if (VALID_VIEWS.includes(hashView) && hashView !== state.activeView) {
+      switchPrimaryView(hashView, { updateHash: false, scrollTop: true });
+    }
+  });
 
   // Chip tabs
-  $("chipTabs").addEventListener("click", (e) => {
+  $("chipTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("chipTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -771,7 +810,7 @@ function bindEvents() {
   });
 
   // Mover tabs
-  $("moverTabs").addEventListener("click", (e) => {
+  $("moverTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("moverTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -781,7 +820,7 @@ function bindEvents() {
   });
 
   // News tabs
-  $("newsTabs").addEventListener("click", (e) => {
+  $("newsTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("newsTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -790,19 +829,19 @@ function bindEvents() {
     renderNewsAndMops();
   });
 
-  $("newsSearchInput").addEventListener("input", (e) => {
+  $("newsSearchInput")?.addEventListener("input", (e) => {
     state.newsQuery = e.target.value;
     renderNewsAndMops();
   });
 
-  // Watchlist search & add
-  $("stockSearchInput").addEventListener("input", (e) => {
+  // Watchlist search & add (local server mode)
+  $("stockSearchInput")?.addEventListener("input", (e) => {
     state.selectedSuggestionName = "";
     clearTimeout(state.searchTimer);
     state.searchTimer = setTimeout(() => queryStockAutocomplete(e.target.value), 180);
   });
 
-  $("stockAutocomplete").addEventListener("click", (e) => {
+  $("stockAutocomplete")?.addEventListener("click", (e) => {
     const item = e.target.closest(".autocomplete-item");
     if (!item) return;
     $("stockSearchInput").value = item.dataset.acCode;
@@ -813,11 +852,11 @@ function bindEvents() {
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-wrap")) {
-      $("stockAutocomplete").classList.remove("open");
+      $("stockAutocomplete")?.classList.remove("open");
     }
   });
 
-  $("watchlistAddForm").addEventListener("submit", (e) => {
+  $("watchlistAddForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const raw = $("stockSearchInput").value.trim();
     if (!raw) return;
@@ -843,14 +882,21 @@ function bindEvents() {
     }
   });
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts: 1-4 switch tabs, / search news, Esc close drawer
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-    if (e.key === "/") {
+    if (e.key === "1") {
+      switchPrimaryView("overview", { updateHash: true, scrollTop: true });
+    } else if (e.key === "2") {
+      switchPrimaryView("value", { updateHash: true, scrollTop: true });
+    } else if (e.key === "3") {
+      switchPrimaryView("chips", { updateHash: true, scrollTop: true });
+    } else if (e.key === "4") {
+      switchPrimaryView("news", { updateHash: true, scrollTop: true });
+    } else if (e.key === "/") {
       e.preventDefault();
-      $("newsSearchInput").focus();
-    } else if (e.key.toLowerCase() === "r") {
-      loadBriefing({ mode: state.mode, refresh: true });
+      switchPrimaryView("news", { updateHash: true, scrollTop: false });
+      $("newsSearchInput")?.focus();
     } else if (e.key === "Escape") {
       closeSettingsDrawer();
     }
@@ -874,6 +920,40 @@ function renderValueScreenTable() {
   const estCnt = meta.analyst_est_covered_count ? `｜法人EPS ${meta.analyst_est_covered_count} 檔` : "";
   $("valueMetaSub").textContent =
     `財報 ${meta.financial_period || ""}${histCnt}${estCnt}｜主流池 ${meta.mainstream_pool_count || meta.steady_pool_count || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）`;
+
+  // Update primary nav badge
+  const valBadge = $("navBadgeValue");
+  if (valBadge && meta.undervalued_count > 0) {
+    valBadge.textContent = meta.undervalued_count;
+    valBadge.style.display = "inline-flex";
+  }
+
+  // Render Value KPI Summary Strip
+  const kpiStrip = $("valueKpiStrip");
+  if (kpiStrip) {
+    kpiStrip.innerHTML = `
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">主流低估精選</div>
+        <div class="kpi-pill-value up">${meta.undervalued_count || 0} 檔</div>
+        <div class="kpi-pill-sub">主流池 ${meta.mainstream_pool_count || meta.steady_pool_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">4 年常態本益比覆蓋</div>
+        <div class="kpi-pill-value">${(meta.hist_pe_covered_count || 0).toLocaleString("en-US")} 檔</div>
+        <div class="kpi-pill-sub">證交所近 16 季歷史中位數</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">法人今／明年 EPS 覆蓋</div>
+        <div class="kpi-pill-value">${(meta.analyst_est_covered_count || 0).toLocaleString("en-US")} 檔</div>
+        <div class="kpi-pill-sub">主流中大型股前瞻估價</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">財報與營收基準</div>
+        <div class="kpi-pill-value" style="font-size:17px;">${escapeHtml(meta.financial_period || "--")}</div>
+        <div class="kpi-pill-sub">資料日 ${escapeHtml(meta.market_date || "--")}</div>
+      </div>
+    `;
+  }
 
   const rows = data[state.activeValueTab] || [];
   if (!rows.length) {
@@ -950,7 +1030,7 @@ function renderValueScreenTable() {
           </td>
           <td class="num ${clsSign(x.rev_ytd_yoy_pct)}">${fmtSigned(x.rev_ytd_yoy_pct, 1, "%")}</td>
           <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
-          <td class="num">
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+ 追蹤"}
             </button>
@@ -997,6 +1077,12 @@ function renderChipScreen() {
     : (meta.latest_date || "");
   $("chipScreenMetaSub").textContent =
     `區間 ${rangeStr}（近 ${meta.window_days || 5} 交易日）｜掃描 ${meta.scanned_stocks || 0} 檔活躍上市股｜價值×籌碼共振 ${meta.confluence_count || 0} 檔`;
+
+  const chipBadge = $("navBadgeChips");
+  if (chipBadge && meta.confluence_count > 0) {
+    chipBadge.textContent = meta.confluence_count;
+    chipBadge.style.display = "inline-flex";
+  }
 
   // Render 5-day sector money flow bars
   const inflows = data.sector_money_flow?.inflow_top || [];
@@ -1065,8 +1151,8 @@ function renderChipScreen() {
           <td class="num"><span class="mono">${x.total_streak}日</span> · <span class="section-sub">${fmtNum(x.inst_dom_1d_pct, 0)}%</span></td>
           <td class="num ${marginCls}">${fmtIntSigned(x.margin_diff)}張</td>
           <td class="num">${scoreCell}</td>
-          <td>${sigHtml || `<span class="section-sub">—</span>`}</td>
-          <td class="num">
+          <td class="signals-cell">${sigHtml || `<span class="section-sub">—</span>`}</td>
+          <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+ 追蹤"}
             </button>
@@ -1089,6 +1175,9 @@ async function loadChipScreen(refresh = false) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (window.STATIC_MODE) {
+    document.body.classList.add("static-mode");
+  }
   try {
     applyPageTheme(localStorage.getItem("brief_theme") || "paper");
   } catch {
@@ -1099,8 +1188,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const label = e.target.options[e.target.selectedIndex]?.text || "";
     showToast(`已切換為${label}`);
   });
+
+  // Restore active tab from URL hash (#value, #chips, #news, #overview)
+  const initialHash = window.location.hash.replace(/^#/, "");
+  if (VALID_VIEWS.includes(initialHash)) {
+    switchPrimaryView(initialHash, { updateHash: false, scrollTop: false });
+  }
+
   bindEvents();
-  $("valueTabs").addEventListener("click", (e) => {
+  $("valueTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("valueTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -1108,19 +1204,13 @@ document.addEventListener("DOMContentLoaded", () => {
     state.activeValueTab = btn.dataset.tab;
     renderValueScreenTable();
   });
-  $("exportValueMdBtn").addEventListener("click", () => {
-    window.open(window.STATIC_MODE ? "./reports/tw_value.md" : "/api/export/value-markdown?save=true", "_blank");
-  });
-  $("chipScreenTabs").addEventListener("click", (e) => {
+  $("chipScreenTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
     $("chipScreenTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.activeChipScreenTab = btn.dataset.tab;
     renderChipScreen();
-  });
-  $("exportChipMdBtn").addEventListener("click", () => {
-    window.open(window.STATIC_MODE ? "./reports/tw_chips.md" : "/api/export/chip-markdown?save=true", "_blank");
   });
   loadBriefing({ mode: "auto", refresh: false });
   loadValueScreen(false);

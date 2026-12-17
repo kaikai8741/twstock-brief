@@ -1237,9 +1237,190 @@ html, body {
   font-size: 13.5px;
 }
 
+/* ---------- Masthead Controls & Primary Sub-Navigation ---------- */
+.masthead-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.subnav-wrap {
+  border-top: 1px solid var(--line-hairline);
+}
+
+.subnav {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.subnav-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 11px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 2.5px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.subnav-btn:hover {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+.subnav-btn.active {
+  color: var(--accent-navy);
+  border-bottom-color: var(--accent-navy);
+}
+
+.subnav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 99px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-muted);
+  color: var(--ink-secondary);
+}
+
+.subnav-btn.active .subnav-count {
+  background: var(--accent-navy-soft);
+  color: var(--accent-navy);
+}
+
+/* ---------- View Panes (Dedicated Tab Workspaces) ---------- */
+.view-pane {
+  display: none;
+}
+
+.view-pane.active {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: viewFadeIn 0.18s ease-out;
+}
+
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- Dedicated Page KPI Summary Strip ---------- */
+.page-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-pill-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-paper);
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-pill-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+}
+
+.kpi-pill-value {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.kpi-pill-sub {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.method-hint {
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-sm);
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.method-hint strong {
+  color: var(--ink-primary);
+}
+
+/* Spacious table rows for Value & Chips screener tabs */
+.data-table-spacious th {
+  padding: 10px 10px;
+}
+
+.data-table-spacious td {
+  padding: 12px 10px;
+}
+
+.data-table-chips th,
+.data-table-chips td {
+  padding: 11px 7px;
+  font-size: 13px;
+}
+
+.data-table-chips td.signals-cell {
+  white-space: normal;
+  min-width: 118px;
+}
+
+.sector-row {
+  grid-template-columns: 116px 1fr 68px;
+}
+
+/* Hide local FastAPI server-only controls on static GitHub Pages */
+body.static-mode .local-only {
+  display: none !important;
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1080px) {
-  .market-kpi-grid {
+  .market-kpi-grid,
+  .page-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .chip-summary-row {
@@ -1253,11 +1434,16 @@ html, body {
 }
 
 @media (max-width: 680px) {
-  .masthead-inner, .page-shell {
+  .masthead-inner, .page-shell, .subnav {
     padding-left: 14px;
     padding-right: 14px;
   }
+  .subnav-btn {
+    padding: 10px 12px;
+    font-size: 13.5px;
+  }
   .market-kpi-grid,
+  .page-kpi-grid,
   .chip-summary-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
