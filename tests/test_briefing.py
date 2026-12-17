@@ -288,6 +288,57 @@ class TestValueScreener(unittest.TestCase):
         self.assertTrue(cyc["is_peak_cycle"])
         self.assertLessEqual(cyc["valuations"]["fair_pe_used"], 7.5)
 
+    def test_historical_normal_pe_and_analyst_forward_eps_values_mainstream_leader(self):
+        from app.services.value_screener import evaluate_stock_value
+
+        # Mainstream semiconductor leader: TTM PE=20.6 looks "high" vs traditional stocks,
+        # but is deeply discounted vs its OWN 4-year normal PE (22.8x) and NY EPS (150).
+        tsmc = evaluate_stock_value(
+            code="2330",
+            quote={"name": "台積電", "close": 2020.0, "change_pct": 1.5, "volume_lots": 40000, "trade_value_yi": 808.0},
+            val_row={"pe": 20.6, "pb": 7.5, "dividend_yield": 1.3},
+            rev_row={"industry": "半導體業", "rev_yoy_pct": 35.0, "rev_ytd_yoy_pct": 45.0},
+            inc_row={"quarter": 3, "eps_cum": 76.0, "op_income_k": 1200000000.0, "non_op_k": 50000000.0, "net_income_k": 1000000000.0},
+            margin_row={"gross_margin_pct": 66.0, "op_margin_pct": 58.0},
+            bal_row={"is_financial": False, "debt_ratio_pct": 30.0, "current_ratio_pct": 250.0, "bvps": 270.0, "equity_k": 5000000000.0},
+            hist_row={"hist_pe_median": 22.8, "hist_pe_p25": 17.5, "hist_pe_p75": 26.5, "hist_pb_median": 6.2, "samples": 16},
+            est_row={"eps_cy": 110.7, "eps_ny": 150.0, "market_cap_yi": 541986.0, "analyst_rating": "1.3 - Strong Buy"},
+        )
+        self.assertIsNotNone(tsmc)
+        self.assertTrue(tsmc["has_reliable_hist_pe"])
+        self.assertTrue(tsmc["has_analyst_est"])
+        self.assertLess(tsmc["pe_vs_hist_pct"], -25.0)
+        self.assertGreater(tsmc["valuations"]["margin_of_safety_pct"], 20.0)
+        self.assertGreater(tsmc["scores"]["total"], 80.0)
+
+        # Low-PE traditional stock trading right at its own historical normal PE (9x vs 9x)
+        # should NOT score higher than a mainstream leader trading 34% below its own normal PE.
+        trad = evaluate_stock_value(
+            code="1999",
+            quote={"name": "傳產測試", "close": 45.0, "change_pct": 0.0, "volume_lots": 500, "trade_value_yi": 0.25},
+            val_row={"pe": 9.0, "pb": 1.1, "dividend_yield": 5.0},
+            rev_row={"industry": "鋼鐵工業", "rev_yoy_pct": 2.0, "rev_ytd_yoy_pct": 1.0},
+            inc_row={"quarter": 3, "eps_cum": 3.75, "op_income_k": 500000.0, "non_op_k": 20000.0, "net_income_k": 420000.0},
+            margin_row={"gross_margin_pct": 14.0, "op_margin_pct": 7.0},
+            bal_row={"is_financial": False, "debt_ratio_pct": 40.0, "current_ratio_pct": 180.0, "bvps": 40.9, "equity_k": 5000000.0},
+            hist_row={"hist_pe_median": 9.0, "hist_pe_p25": 7.8, "hist_pe_p75": 10.5, "hist_pb_median": 1.0, "samples": 16},
+        )
+        self.assertIsNotNone(trad)
+        self.assertGreater(tsmc["scores"]["total"], trad["scores"]["total"])
+
+    def test_sanitizes_corrupted_analyst_eps_outliers(self):
+        from app.services.value_screener import _sanitize_analyst_eps
+
+        # Bogus CY=1.9 when TTM/conservative is 55, valid NY=107.8
+        cy, ny = _sanitize_analyst_eps(1.9, 107.8, 55.0, 58.0)
+        self.assertEqual(cy, 0.0)
+        self.assertEqual(ny, 107.8)
+
+        # Bogus NY=381 when CY=12 and TTM=10
+        cy2, ny2 = _sanitize_analyst_eps(12.0, 381.0, 10.0, 10.5)
+        self.assertEqual(cy2, 12.0)
+        self.assertEqual(ny2, 0.0)
+
 
 class TestUsMarketAndValue(unittest.TestCase):
     def test_us_value_screener_fcf_and_pe_models(self):

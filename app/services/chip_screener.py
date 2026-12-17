@@ -216,6 +216,8 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
     income = fund_bundle.get("income") or {}
     margins = fund_bundle.get("margins") or {}
     balance = fund_bundle.get("balance") or {}
+    hist_pe_band = fund_bundle.get("hist_pe_band") or {}
+    analyst_estimates = fund_bundle.get("analyst_estimates") or {}
     margin_by_code = margin_bundle.get("by_code") or {}
     latest_inst = t86_sessions[0]["by_code"] if t86_sessions else {}
 
@@ -265,6 +267,8 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
                     "trust_lots": inst_row_latest.get("t", 0),
                     "total_lots": inst_row_latest.get("tot", 0),
                 },
+                hist_row=hist_pe_band.get(code),
+                est_row=analyst_estimates.get(code),
             )
 
         item = score_stock_chips(

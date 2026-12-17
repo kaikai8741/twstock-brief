@@ -1,8 +1,10 @@
-"""TWSE official fundamental & valuation OpenAPI fetchers."""
+"""TWSE official fundamental & valuation OpenAPI fetchers + historical PE band & analyst estimates."""
 from __future__ import annotations
 
+import statistics
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,6 +15,7 @@ from app.storage import read_cache, read_stale_cache, write_cache
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
 TWSE_BWIBBU_URL = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
+TWSE_BWIBBU_HIST_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d"
 TWSE_REVENUE_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"
 TWSE_INCOME_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap14_L"
 TWSE_MARGINS_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap17_L"
@@ -20,6 +23,8 @@ TWSE_BALANCE_CI_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci"
 TWSE_BALANCE_FH_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_fh"
 
 FUNDAMENTAL_CACHE_KEY = "twse_fundamentals_bundle"
+HIST_PE_CACHE_KEY = "twse_historical_pe_band_4y"
+ANALYST_EST_CACHE_KEY = "tw_yahoo_analyst_estimates"
 
 
 def fetch_bwibbu() -> dict[str, dict[str, Any]]:
@@ -39,6 +44,156 @@ def fetch_bwibbu() -> dict[str, dict[str, Any]]:
             "dividend_yield": parse_float(row.get("DividendYield"), 0.0),
         }
     return out
+
+
+def _fetch_bwibbu_hist_quarter(anchor_dt: datetime) -> dict[str, tuple[float, float]]:
+    """Fetch a single historical TWSE BWIBBU_d trading day near `anchor_dt` (cached 30 days)."""
+    for back in range(7):
+        d = anchor_dt - timedelta(days=back)
+        if d.weekday() >= 5:
+            continue
+        ds = d.strftime("%Y%m%d")
+        day_cache_key = f"bwibbu_hist_{ds}"
+        cached = read_cache(day_cache_key, ttl_seconds=86400 * 30)
+        if cached and isinstance(cached, dict):
+            return {k: (float(v[0]), float(v[1])) for k, v in cached.items() if isinstance(v, list) and len(v) == 2}
+
+        url = f"{TWSE_BWIBBU_HIST_URL}?date={ds}&selectType=ALL&response=json"
+        try:
+            res = fetch_json(url, timeout=10.0)
+            if isinstance(res, dict) and res.get("stat") == "OK" and res.get("data"):
+                parsed: dict[str, list[float]] = {}
+                for row in res["data"]:
+                    if len(row) < 7:
+                        continue
+                    code = str(row[0]).strip()
+                    if not (len(code) == 4 and code.isdigit() and not code.startswith("00")):
+                        continue
+                    pe = parse_float(row[5], 0.0)
+                    pb = parse_float(row[6], 0.0)
+                    if pe > 0 or pb > 0:
+                        parsed[code] = [pe, pb]
+                if parsed:
+                    write_cache(day_cache_key, parsed)
+                    return {k: (v[0], v[1]) for k, v in parsed.items()}
+        except Exception:
+            continue
+    return {}
+
+
+def fetch_historical_pe_band(years: int = 4, force_refresh: bool = False) -> dict[str, dict[str, Any]]:
+    """Compute per-stock 4-year historical normal P/E & P/B bands from quarterly TWSE BWIBBU snapshots."""
+    if not force_refresh:
+        cached = read_cache(HIST_PE_CACHE_KEY, ttl_seconds=86400 * 7)
+        if cached and isinstance(cached, dict):
+            return cached
+
+    stale = read_stale_cache(HIST_PE_CACHE_KEY) or {}
+    now = datetime.now(TAIPEI_TZ).replace(tzinfo=None)
+    anchor_dates: list[datetime] = []
+    for yr in range(now.year - years, now.year + 1):
+        for mo in (3, 6, 9, 12):
+            dt = datetime(yr, mo, 15)
+            if dt < now - timedelta(days=5):
+                anchor_dates.append(dt)
+    anchor_dates = anchor_dates[-(years * 4) :]
+
+    pe_series: dict[str, list[float]] = {}
+    pb_series: dict[str, list[float]] = {}
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(_fetch_bwibbu_hist_quarter, dt) for dt in anchor_dates]
+            for fut in as_completed(futs):
+                day_map = fut.result()
+                for code, (pe, pb) in day_map.items():
+                    if 0 < pe <= 120.0:
+                        pe_series.setdefault(code, []).append(pe)
+                    if 0 < pb <= 30.0:
+                        pb_series.setdefault(code, []).append(pb)
+    except Exception:
+        if stale:
+            return stale
+        return {}
+
+    band: dict[str, dict[str, Any]] = {}
+    for code in set(pe_series) | set(pb_series):
+        pes = sorted(pe_series.get(code, []))
+        pbs = sorted(pb_series.get(code, []))
+        if len(pes) < 4:
+            continue
+        n = len(pes)
+        band[code] = {
+            "hist_pe_median": round(statistics.median(pes), 2),
+            "hist_pe_p25": round(pes[max(0, n // 4)], 2),
+            "hist_pe_p75": round(pes[min(n - 1, (3 * n) // 4)], 2),
+            "hist_pb_median": round(statistics.median(pbs), 2) if len(pbs) >= 4 else None,
+            "samples": n,
+        }
+
+    if band:
+        write_cache(HIST_PE_CACHE_KEY, band)
+        return band
+    return stale if isinstance(stale, dict) else {}
+
+
+def fetch_tw_analyst_estimates(
+    codes: list[str],
+    force_refresh: bool = False,
+    cache_ttl: int = 21600,
+) -> dict[str, dict[str, Any]]:
+    """Fetch institutional CY/NY EPS estimates, forward P/E, market cap, and rating via Yahoo v7 batch."""
+    if not force_refresh:
+        cached = read_cache(ANALYST_EST_CACHE_KEY, ttl_seconds=cache_ttl)
+        if cached and isinstance(cached, dict):
+            return cached
+
+    stale = read_stale_cache(ANALYST_EST_CACHE_KEY) or {}
+    unique_codes = list(dict.fromkeys(c.strip() for c in codes if c.strip()))
+    if not unique_codes:
+        return stale if isinstance(stale, dict) else {}
+
+    from app.fetchers.us_market import _yf_session
+
+    out: dict[str, dict[str, Any]] = {}
+    batch_size = 45
+    chunks = [unique_codes[i : i + batch_size] for i in range(0, len(unique_codes), batch_size)]
+
+    def _fetch_chunk(chunk: list[str]) -> dict[str, dict[str, Any]]:
+        sym_str = urllib.parse.quote(",".join(f"{c}.TW" for c in chunk), safe=",.")
+        url_tpl = f"https://query1.finance.yahoo.com/v7/finance/quote?symbols={sym_str}&crumb={{crumb}}"
+        data = _yf_session.get_json(url_tpl, timeout=12.0)
+        chunk_out: dict[str, dict[str, Any]] = {}
+        for row in data.get("quoteResponse", {}).get("result", []) or []:
+            sym = str(row.get("symbol", "")).upper()
+            if not sym.endswith(".TW"):
+                continue
+            code = sym[:-3]
+            mcap = float(row.get("marketCap") or 0.0)
+            chunk_out[code] = {
+                "eps_cy": round(float(row.get("epsCurrentYear") or 0.0), 2),
+                "eps_ny": round(float(row.get("epsForward") or 0.0), 2),
+                "pe_cy": round(float(row.get("priceEpsCurrentYear") or 0.0), 2),
+                "pe_ny": round(float(row.get("forwardPE") or 0.0), 2),
+                "market_cap_yi": round(mcap / 1e8, 1) if mcap > 0 else 0.0,
+                "analyst_rating": str(row.get("averageAnalystRating") or ""),
+            }
+        return chunk_out
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for fut in as_completed([pool.submit(_fetch_chunk, ch) for ch in chunks]):
+                try:
+                    out.update(fut.result())
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    if out:
+        write_cache(ANALYST_EST_CACHE_KEY, out)
+        return out
+    return stale if isinstance(stale, dict) else {}
 
 
 def fetch_monthly_revenue() -> dict[str, dict[str, Any]]:
@@ -150,11 +305,35 @@ def fetch_balance_sheets() -> dict[str, dict[str, Any]]:
     return out
 
 
+def _select_mainstream_estimate_codes(
+    stocks: dict[str, dict[str, Any]],
+    bwibbu: dict[str, dict[str, Any]],
+    income: dict[str, dict[str, Any]],
+    balance: dict[str, dict[str, Any]],
+    limit: int = 270,
+) -> list[str]:
+    """Select top liquid & large/mid-cap TWSE stocks for Yahoo Finance analyst EPS enrichment."""
+    scored: list[tuple[float, str]] = []
+    for code, quote in stocks.items():
+        if not (len(code) == 4 and code.isdigit() and not code.startswith("00")):
+            continue
+        if code not in bwibbu or code not in income:
+            continue
+        pb = float(bwibbu[code].get("pb") or 0.0)
+        eq_k = float((balance.get(code) or {}).get("equity_k") or 0.0)
+        mcap_est_yi = (eq_k * pb / 1e5) if (eq_k > 0 and pb > 0) else 0.0
+        tv_yi = float(quote.get("trade_value_yi") or 0.0)
+        if tv_yi >= 1.0 or mcap_est_yi >= 150.0:
+            scored.append((max(mcap_est_yi, tv_yi * 100.0), code))
+    scored.sort(reverse=True)
+    return [code for _, code in scored[:limit]]
+
+
 def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800) -> dict[str, Any]:
-    """Fetch all TWSE valuation, price, institutional, and financial statement datasets concurrently."""
+    """Fetch all TWSE valuation, historical PE band, analyst EPS, institutional, and financial datasets."""
     if not force_refresh:
         cached = read_cache(FUNDAMENTAL_CACHE_KEY, ttl_seconds=cache_ttl)
-        if cached:
+        if cached and "hist_pe_band" in cached and "analyst_estimates" in cached:
             cached["from_cache"] = True
             return cached
 
@@ -167,12 +346,13 @@ def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800
         "margins": fetch_profit_margins,
         "balance": fetch_balance_sheets,
         "institutional": fetch_institutional_stocks,
+        "hist_pe_band": lambda: fetch_historical_pe_band(years=4, force_refresh=False),
     }
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
-    with ThreadPoolExecutor(max_workers=7) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         future_map = {pool.submit(fn): name for name, fn in tasks.items()}
         for fut in as_completed(future_map):
             name = future_map[fut]
@@ -181,6 +361,22 @@ def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800
             except Exception as exc:
                 errors[name] = str(exc)
                 results[name] = stale.get(name, {})
+
+    # Enrich mainstream / active stocks with institutional CY & NY EPS estimates
+    try:
+        target_codes = _select_mainstream_estimate_codes(
+            results.get("stocks") or {},
+            results.get("bwibbu") or {},
+            results.get("income") or {},
+            results.get("balance") or {},
+        )
+        results["analyst_estimates"] = fetch_tw_analyst_estimates(
+            target_codes,
+            force_refresh=force_refresh,
+        )
+    except Exception as exc:
+        errors["analyst_estimates"] = str(exc)
+        results["analyst_estimates"] = stale.get("analyst_estimates", {})
 
     now_dt = datetime.now(TAIPEI_TZ)
     bundle = {

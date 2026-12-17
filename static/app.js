@@ -857,14 +857,23 @@ function bindEvents() {
   });
 }
 
+function fmtMarketCapYi(yi) {
+  if (!yi || Number.isNaN(Number(yi))) return "";
+  const n = Number(yi);
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}兆`;
+  return `${Math.round(n).toLocaleString("en-US")}億`;
+}
+
 function renderValueScreenTable() {
   const data = state.valueScreen;
   const tbody = $("valueTableBody");
   if (!data) return;
 
   const meta = data.meta || {};
+  const histCnt = meta.hist_pe_covered_count ? `｜常態PE ${meta.hist_pe_covered_count} 檔` : "";
+  const estCnt = meta.analyst_est_covered_count ? `｜法人EPS ${meta.analyst_est_covered_count} 檔` : "";
   $("valueMetaSub").textContent =
-    `財報 ${meta.financial_period || ""}｜掃描 ${meta.total_listed_scanned || 0} 檔 → 排雷 ${meta.passed_quality_filter || 0} 檔 → 穩健低估 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）`;
+    `財報 ${meta.financial_period || ""}${histCnt}${estCnt}｜主流池 ${meta.mainstream_pool_count || meta.steady_pool_count || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）`;
 
   const rows = data[state.activeValueTab] || [];
   if (!rows.length) {
@@ -881,6 +890,39 @@ function renderValueScreenTable() {
         ? `<span class="badge badge-watch" title="${escapeHtml(x.warnings.join("；"))}">留意</span>`
         : "";
       const mosCls = v.margin_of_safety_pct >= 15 ? "up" : "flat";
+
+      const normalPe = (x.has_reliable_hist_pe && x.hist_pe_median) ? x.hist_pe_median : (v.normal_pe_ref || v.fair_pe_used);
+      const normalSuffix = (x.has_reliable_hist_pe && x.hist_pe_median) ? "" : "*";
+      const fwdPe = x.forward_pe || x.pe;
+      const vsHist = Number(x.pe_vs_hist_pct ?? 0);
+      const vsCls = vsHist <= -15 ? "up" : vsHist >= 10 ? "down" : "flat";
+      const peTip = [
+        `TTM PE ${fmtNum(x.pe, 1)}x`,
+        x.pe_cy ? `今年估PE ${fmtNum(x.pe_cy, 1)}x` : null,
+        x.pe_ny ? `明年估PE ${fmtNum(x.pe_ny, 1)}x` : null,
+        (x.hist_pe_p25 && x.hist_pe_p75) ? `4年PE區間 ${fmtNum(x.hist_pe_p25, 1)}~${fmtNum(x.hist_pe_p75, 1)}x` : null,
+        `PB ${fmtNum(x.pb, 2)}x`,
+      ].filter(Boolean).join("｜");
+
+      const hasEst = x.eps_cy !== null && x.eps_cy !== undefined || x.eps_ny !== null && x.eps_ny !== undefined;
+      const epsCell = hasEst
+        ? `${x.eps_cy != null ? fmtNum(x.eps_cy, 1) : "--"} / <strong>${x.eps_ny != null ? fmtNum(x.eps_ny, 1) : "--"}</strong>${
+            x.eps_growth_ny_pct != null
+              ? `<div class="section-sub ${clsSign(x.eps_growth_ny_pct)}" style="font-size:11px;">明年 ${fmtSigned(x.eps_growth_ny_pct, 0, "%")}</div>`
+              : ""
+          }`
+        : `<span class="section-sub">TTM ${fmtNum(x.conservative_eps, 1)}</span>`;
+
+      const ivTip = [
+        `常態PE估 ${fmtNum(v.v_pe, 1)}`,
+        v.v_fwd_ny ? `明年法人估 ${fmtNum(v.v_fwd_ny, 1)}` : null,
+        `常態PB估 ${fmtNum(v.v_pb, 1)}`,
+        `葛拉漢 ${fmtNum(v.v_graham, 1)}`,
+        v.v_div ? `殖利率底 ${fmtNum(v.v_div, 1)}` : null,
+      ].filter(Boolean).join(" / ");
+
+      const mcapStr = fmtMarketCapYi(x.market_cap_yi);
+
       return `
         <tr>
           <td>
@@ -890,13 +932,22 @@ function renderValueScreenTable() {
               ${warnTag}
             </div>
           </td>
-          <td><span class="section-sub">${escapeHtml(x.industry)}</span></td>
+          <td>
+            <div><span class="section-sub">${escapeHtml(x.industry)}</span></div>
+            ${mcapStr ? `<div class="section-sub mono" style="font-size:11px;">市值 ${escapeHtml(mcapStr)}</div>` : ""}
+          </td>
           <td class="num">${fmtNum(x.price, 1)}</td>
-          <td class="num" style="font-weight:700;" title="PE估 ${fmtNum(v.v_pe, 1)} / PB估 ${fmtNum(v.v_pb, 1)} / 葛拉漢 ${fmtNum(v.v_graham, 1)} / 殖利率底 ${v.v_div ? fmtNum(v.v_div, 1) : "--"}">${fmtNum(v.intrinsic_value, 1)}</td>
+          <td class="num" style="font-weight:700;" title="${escapeHtml(ivTip)}">${fmtNum(v.intrinsic_value, 1)}</td>
           <td class="num ${mosCls}" style="font-weight:700;">${fmtNum(v.margin_of_safety_pct, 1)}%</td>
-          <td class="num">${fmtNum(x.pe, 1)} / ${fmtNum(x.pb, 2)}</td>
-          <td class="num">${fmtNum(x.dividend_yield, 1)}%</td>
-          <td class="num">${fmtNum(x.roe_pct, 1)}%</td>
+          <td class="num" title="${escapeHtml(peTip)}">
+            <div><strong>${fmtNum(fwdPe, 1)}</strong> / ${fmtNum(normalPe, 1)}${normalSuffix}</div>
+            <div class="section-sub ${vsCls}" style="font-size:11px;">${fmtSigned(vsHist, 0, "%")} vs常態</div>
+          </td>
+          <td class="num">${epsCell}</td>
+          <td class="num">
+            <div>${fmtNum(x.roe_pct, 1)}%</div>
+            <div class="section-sub" style="font-size:11px;">息 ${fmtNum(x.dividend_yield, 1)}%</div>
+          </td>
           <td class="num ${clsSign(x.rev_ytd_yoy_pct)}">${fmtSigned(x.rev_ytd_yoy_pct, 1, "%")}</td>
           <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
           <td class="num">
@@ -1058,7 +1109,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderValueScreenTable();
   });
   $("exportValueMdBtn").addEventListener("click", () => {
-    window.open("/api/export/value-markdown?save=true", "_blank");
+    window.open(window.STATIC_MODE ? "./reports/tw_value.md" : "/api/export/value-markdown?save=true", "_blank");
   });
   $("chipScreenTabs").addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
@@ -1069,7 +1120,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderChipScreen();
   });
   $("exportChipMdBtn").addEventListener("click", () => {
-    window.open("/api/export/chip-markdown?save=true", "_blank");
+    window.open(window.STATIC_MODE ? "./reports/tw_chips.md" : "/api/export/chip-markdown?save=true", "_blank");
   });
   loadBriefing({ mode: "auto", refresh: false });
   loadValueScreen(false);
