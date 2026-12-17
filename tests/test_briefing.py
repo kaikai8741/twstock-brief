@@ -339,6 +339,72 @@ class TestValueScreener(unittest.TestCase):
         self.assertEqual(cy2, 12.0)
         self.assertEqual(ny2, 0.0)
 
+    def test_forward_peg_and_anti_falling_knife_trend_filter(self):
+        from app.services.value_screener import evaluate_stock_value
+
+        base_args = dict(
+            quote={"name": "趨勢測試", "close": 500.0, "change_pct": 1.0, "volume_lots": 5000, "trade_value_yi": 25.0},
+            val_row={"pe": 18.0, "pb": 3.2, "dividend_yield": 2.0},
+            rev_row={"industry": "電腦及週邊設備業", "rev_yoy_pct": 25.0, "rev_ytd_yoy_pct": 30.0},
+            inc_row={"quarter": 3, "eps_cum": 21.0, "op_income_k": 8000000.0, "non_op_k": 200000.0, "net_income_k": 6500000.0},
+            margin_row={"gross_margin_pct": 28.0, "op_margin_pct": 15.0},
+            bal_row={"is_financial": False, "debt_ratio_pct": 42.0, "current_ratio_pct": 190.0, "bvps": 156.0, "equity_k": 80000000.0},
+            hist_row={"hist_pe_median": 20.0, "hist_pe_p25": 15.0, "hist_pe_p75": 24.0, "hist_pb_median": 3.5, "samples": 16},
+        )
+
+        # Case 1: Strong uptrend with attractive Forward PEG
+        strong = evaluate_stock_value(
+            code="3017",
+            **base_args,
+            est_row={
+                "eps_cy": 30.0,
+                "eps_ny": 42.0,
+                "market_cap_yi": 2500.0,
+                "ma50_diff_pct": 6.5,
+                "ma200_diff_pct": 18.2,
+                "ret_52w_pct": 45.0,
+            },
+        )
+        self.assertIsNotNone(strong)
+        self.assertFalse(strong["is_falling_knife"])
+        self.assertEqual(strong["trend_label"], "多頭強勢")
+        self.assertIsNotNone(strong["forward_peg"])
+        self.assertLess(strong["forward_peg"], 0.6)
+
+        # Case 2: Deep below MA200 -> flagged as falling knife
+        knife = evaluate_stock_value(
+            code="8210",
+            **base_args,
+            est_row={
+                "eps_cy": 30.0,
+                "eps_ny": 42.0,
+                "market_cap_yi": 800.0,
+                "ma50_diff_pct": -12.0,
+                "ma200_diff_pct": -32.5,
+                "ret_52w_pct": -28.0,
+            },
+        )
+        self.assertIsNotNone(knife)
+        self.assertTrue(knife["is_falling_knife"])
+        self.assertEqual(knife["trend_label"], "空頭落刀")
+
+        # Case 3: Healthy pullback above -18% MA200 with positive 52W return -> NOT falling knife
+        pullback = evaluate_stock_value(
+            code="2345",
+            **base_args,
+            est_row={
+                "eps_cy": 30.0,
+                "eps_ny": 42.0,
+                "market_cap_yi": 5000.0,
+                "ma50_diff_pct": -4.0,
+                "ma200_diff_pct": -9.5,
+                "ret_52w_pct": 25.0,
+            },
+        )
+        self.assertIsNotNone(pullback)
+        self.assertFalse(pullback["is_falling_knife"])
+        self.assertEqual(pullback["trend_label"], "多頭拉回")
+
 
 class TestUsMarketAndValue(unittest.TestCase):
     def test_us_value_screener_fcf_and_pe_models(self):

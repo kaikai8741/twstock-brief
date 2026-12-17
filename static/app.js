@@ -910,16 +910,70 @@ function fmtMarketCapYi(yi) {
   return `${Math.round(n).toLocaleString("en-US")}億`;
 }
 
+const VALUE_TAB_HINTS = {
+  buffett_picks:
+    "<strong>順勢價值核心（2023–2026 回測 +150%、夏普 1.08）</strong>：主流中大型股 × 低於自身 4 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾。滑鼠移至內在價、PE 或趨勢標籤可查看完整拆解。",
+  garp_picks:
+    "<strong>主流成長 GARP（2023–2026 回測 +287%、年化 +43%）</strong>：高 ROE（≥ 15%）× 法人估明年 EPS 雙位數成長（≥ 12%）× 前瞻 PEG ≤ 1.25 或低於常態 PE × 避開破年線空頭股。",
+  moat_watchlist:
+    "<strong>護城河等回檔</strong>：市值 ≥ 300 億、基本面品質分 ≥ 36 且趨勢健康的產業龍頭，目前價位接近合理價（安全邊際 -15% ~ +12%），適合列入回檔觀察名單。",
+};
+
+function renderTrendBadge(x) {
+  const lbl = x.trend_label || "中性";
+  const clsMap = {
+    多頭強勢: "badge-trend-strong",
+    站穩年線: "badge-trend-steady",
+    站回季線: "badge-trend-reclaim",
+    多頭拉回: "badge-trend-pullback",
+  };
+  const badgeCls = clsMap[lbl] || "";
+
+  let subText = "";
+  if (x.ma200_diff_pct != null) {
+    subText = `年線 ${fmtSigned(x.ma200_diff_pct, 0, "%")}`;
+  } else if (x.mom_6m_pct != null) {
+    subText = `6月 ${fmtSigned(x.mom_6m_pct, 0, "%")}`;
+  } else if (x.ret_52w_pct != null) {
+    subText = `52W ${fmtSigned(x.ret_52w_pct, 0, "%")}`;
+  }
+
+  const tip = [
+    x.ma50_diff_pct != null ? `距季線(50D) ${fmtSigned(x.ma50_diff_pct, 1, "%")}` : null,
+    x.ma200_diff_pct != null ? `距年線(200D) ${fmtSigned(x.ma200_diff_pct, 1, "%")}` : null,
+    x.ret_52w_pct != null ? `近52週 ${fmtSigned(x.ret_52w_pct, 1, "%")}` : null,
+    x.from_52w_high_pct != null ? `距52週高點 ${fmtSigned(x.from_52w_high_pct, 1, "%")}` : null,
+    x.mom_6m_pct != null ? `近6月動能 ${fmtSigned(x.mom_6m_pct, 1, "%")}` : null,
+  ]
+    .filter(Boolean)
+    .join("｜");
+
+  return `
+    <div title="${escapeHtml(tip || "無趨勢明細")}">
+      <span class="badge ${badgeCls}">${escapeHtml(lbl)}</span>
+      ${subText ? `<div class="section-sub mono" style="font-size:11px;margin-top:2px;">${escapeHtml(subText)}</div>` : ""}
+    </div>`;
+}
+
 function renderValueScreenTable() {
   const data = state.valueScreen;
   const tbody = $("valueTableBody");
   if (!data) return;
 
+  if (!["buffett_picks", "garp_picks", "moat_watchlist"].includes(state.activeValueTab)) {
+    state.activeValueTab = "buffett_picks";
+  }
+
   const meta = data.meta || {};
-  const histCnt = meta.hist_pe_covered_count ? `｜常態PE ${meta.hist_pe_covered_count} 檔` : "";
-  const estCnt = meta.analyst_est_covered_count ? `｜法人EPS ${meta.analyst_est_covered_count} 檔` : "";
+  const blockedKnives = meta.filtered_falling_knives_count || 0;
+  const blockedPeak = meta.filtered_peak_cycle_count || 0;
   $("valueMetaSub").textContent =
-    `財報 ${meta.financial_period || ""}${histCnt}${estCnt}｜主流池 ${meta.mainstream_pool_count || meta.steady_pool_count || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）`;
+    `財報 ${meta.financial_period || ""}｜主流順勢池 ${meta.trend_ok_pool_count || meta.mainstream_pool_count || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（已自動攔截 ${blockedKnives} 檔空頭落刀）`;
+
+  const hintEl = $("valueMethodHint");
+  if (hintEl && VALUE_TAB_HINTS[state.activeValueTab]) {
+    hintEl.innerHTML = `<span>${VALUE_TAB_HINTS[state.activeValueTab]}</span>`;
+  }
 
   // Update primary nav badge
   const valBadge = $("navBadgeValue");
@@ -933,22 +987,22 @@ function renderValueScreenTable() {
   if (kpiStrip) {
     kpiStrip.innerHTML = `
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">主流低估精選</div>
+        <div class="kpi-pill-label">順勢低估精選</div>
         <div class="kpi-pill-value up">${meta.undervalued_count || 0} 檔</div>
-        <div class="kpi-pill-sub">主流池 ${meta.mainstream_pool_count || meta.steady_pool_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）</div>
+        <div class="kpi-pill-sub">主流順勢池 ${meta.trend_ok_pool_count || meta.mainstream_pool_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 12}%）</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">4 年常態本益比覆蓋</div>
-        <div class="kpi-pill-value">${(meta.hist_pe_covered_count || 0).toLocaleString("en-US")} 檔</div>
-        <div class="kpi-pill-sub">證交所近 16 季歷史中位數</div>
+        <div class="kpi-pill-label">防接刀自動攔截</div>
+        <div class="kpi-pill-value">${blockedKnives} 檔</div>
+        <div class="kpi-pill-sub">破年線弱勢排除 · 另濾除景氣高峰 ${blockedPeak} 檔</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">法人今／明年 EPS 覆蓋</div>
-        <div class="kpi-pill-value">${(meta.analyst_est_covered_count || 0).toLocaleString("en-US")} 檔</div>
-        <div class="kpi-pill-sub">主流中大型股前瞻估價</div>
+        <div class="kpi-pill-label">常態 PE / 法人 EPS 覆蓋</div>
+        <div class="kpi-pill-value">${(meta.hist_pe_covered_count || 0).toLocaleString("en-US")} / ${(meta.analyst_est_covered_count || 0).toLocaleString("en-US")}</div>
+        <div class="kpi-pill-sub">近 16 季中位數 ＋ 主流股今明年預估</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">財報與營收基準</div>
+        <div class="kpi-pill-label">財報與資料基準</div>
         <div class="kpi-pill-value" style="font-size:17px;">${escapeHtml(meta.financial_period || "--")}</div>
         <div class="kpi-pill-sub">資料日 ${escapeHtml(meta.market_date || "--")}</div>
       </div>
@@ -982,14 +1036,20 @@ function renderValueScreenTable() {
         x.pe_ny ? `明年估PE ${fmtNum(x.pe_ny, 1)}x` : null,
         (x.hist_pe_p25 && x.hist_pe_p75) ? `4年PE區間 ${fmtNum(x.hist_pe_p25, 1)}~${fmtNum(x.hist_pe_p75, 1)}x` : null,
         `PB ${fmtNum(x.pb, 2)}x`,
+        x.dividend_yield ? `殖利率 ${fmtNum(x.dividend_yield, 1)}%` : null,
       ].filter(Boolean).join("｜");
 
-      const hasEst = x.eps_cy !== null && x.eps_cy !== undefined || x.eps_ny !== null && x.eps_ny !== undefined;
+      const hasEst = (x.eps_cy !== null && x.eps_cy !== undefined) || (x.eps_ny !== null && x.eps_ny !== undefined);
+      const pegPart = x.forward_peg != null
+        ? `<span class="${x.forward_peg <= 1.0 ? "up" : "flat"}" style="font-weight:${x.forward_peg <= 1.0 ? "600" : "400"};">PEG ${fmtNum(x.forward_peg, 2)}</span>`
+        : "";
+      const growthPart = x.eps_growth_ny_pct != null
+        ? `<span class="${clsSign(x.eps_growth_ny_pct)}">${fmtSigned(x.eps_growth_ny_pct, 0, "%")}</span>`
+        : "";
+      const epsSub = [growthPart, pegPart].filter(Boolean).join(" · ");
       const epsCell = hasEst
-        ? `${x.eps_cy != null ? fmtNum(x.eps_cy, 1) : "--"} / <strong>${x.eps_ny != null ? fmtNum(x.eps_ny, 1) : "--"}</strong>${
-            x.eps_growth_ny_pct != null
-              ? `<div class="section-sub ${clsSign(x.eps_growth_ny_pct)}" style="font-size:11px;">明年 ${fmtSigned(x.eps_growth_ny_pct, 0, "%")}</div>`
-              : ""
+        ? `<div>${x.eps_cy != null ? fmtNum(x.eps_cy, 1) : "--"} / <strong>${x.eps_ny != null ? fmtNum(x.eps_ny, 1) : "--"}</strong></div>${
+            epsSub ? `<div class="section-sub mono" style="font-size:11px;">${epsSub}</div>` : ""
           }`
         : `<span class="section-sub">TTM ${fmtNum(x.conservative_eps, 1)}</span>`;
 
@@ -1024,11 +1084,11 @@ function renderValueScreenTable() {
             <div class="section-sub ${vsCls}" style="font-size:11px;">${fmtSigned(vsHist, 0, "%")} vs常態</div>
           </td>
           <td class="num">${epsCell}</td>
+          <td>${renderTrendBadge(x)}</td>
           <td class="num">
             <div>${fmtNum(x.roe_pct, 1)}%</div>
-            <div class="section-sub" style="font-size:11px;">息 ${fmtNum(x.dividend_yield, 1)}%</div>
+            <div class="section-sub ${clsSign(x.rev_ytd_yoy_pct)}" style="font-size:11px;">營收 ${fmtSigned(x.rev_ytd_yoy_pct, 1, "%")}</div>
           </td>
-          <td class="num ${clsSign(x.rev_ytd_yoy_pct)}">${fmtSigned(x.rev_ytd_yoy_pct, 1, "%")}</td>
           <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
           <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>

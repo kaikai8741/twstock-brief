@@ -161,6 +161,8 @@ def score_stock_chips(
             "is_peak_cycle": value_eval["is_peak_cycle"],
             "is_vc_holding": value_eval["is_vc_holding"],
             "is_ky": value_eval["is_ky"],
+            "is_falling_knife": bool(value_eval.get("is_falling_knife", False)),
+            "trend_label": value_eval.get("trend_label", "中性"),
         }
 
     return {
@@ -305,6 +307,7 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
             and not x["value"]["is_peak_cycle"]
             and not x["value"]["is_vc_holding"]
             and not x["value"]["is_ky"]
+            and not x["value"].get("is_falling_knife", False)
             and x["value"]["margin_of_safety_pct"] >= 0.0
             and x["total_5d_lots"] > 0
             and x["total_5d_yi"] >= 0.15

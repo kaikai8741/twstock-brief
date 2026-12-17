@@ -1397,6 +1397,32 @@ html, body {
   padding: 12px 10px;
 }
 
+.data-table-value th,
+.data-table-value td {
+  padding: 11px 8px;
+  font-size: 13px;
+}
+
+.badge-trend-strong {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.badge-trend-steady {
+  background: var(--accent-navy-soft);
+  color: var(--accent-navy);
+}
+
+.badge-trend-reclaim {
+  background: var(--accent-brass-bg);
+  color: var(--accent-brass);
+}
+
+.badge-trend-pullback {
+  background: var(--bg-muted);
+  color: var(--ink-secondary);
+}
+
 .data-table-chips th,
 .data-table-chips td {
   padding: 11px 7px;
