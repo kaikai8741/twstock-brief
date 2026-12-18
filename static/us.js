@@ -410,7 +410,7 @@ async function loadUsBriefing({ mode = usState.mode, refresh = false } = {}) {
     let data;
     if (window.STATIC_MODE) {
       const targetMode = mode === "premarket" ? "premarket" : "postmarket";
-      const res = await fetch(`./data/us_${targetMode}.json`);
+      const res = await fetch(`./data/us_${targetMode}.json`, { cache: "no-cache" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       data = await res.json();
     } else {
@@ -441,7 +441,7 @@ async function loadUsBriefing({ mode = usState.mode, refresh = false } = {}) {
 async function loadUsValueScreen(refresh = false) {
   try {
     const url = window.STATIC_MODE ? "./data/us_value.json" : `/api/us/value-screen?refresh=${refresh ? "true" : "false"}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     usState.valueScreen = await res.json();
     renderUsValueTable();

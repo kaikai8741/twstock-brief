@@ -33,11 +33,6 @@
       </div>
 
       <div class="masthead-controls">
-        <div class="mode-switch" role="tablist" aria-label="日報模式切換">
-          <button id="modePremarketBtn" class="mode-btn" data-mode="premarket" role="tab">盤前早報</button>
-          <button id="modePostmarketBtn" class="mode-btn" data-mode="postmarket" role="tab">盤後總整理</button>
-        </div>
-
         <select id="themeSelect" class="theme-select" aria-label="切換頁面主題" title="選擇頁面主題">
           <option value="paper">晨報淺色</option>
           <option value="dark">黑底白字</option>
@@ -45,6 +40,11 @@
         </select>
 
         <button id="openSettingsBtn" class="btn btn-sm local-only">設定與推播</button>
+
+        <div class="mode-switch masthead-mode" role="tablist" aria-label="日報模式切換">
+          <button id="modePremarketBtn" class="mode-btn" data-mode="premarket" role="tab">盤前早報</button>
+          <button id="modePostmarketBtn" class="mode-btn" data-mode="postmarket" role="tab">盤後總整理</button>
+        </div>
       </div>
     </div>
 
@@ -312,19 +312,19 @@
         <div id="chipSummaryRow" class="chip-summary-row" style="margin-bottom:0;"></div>
       </section>
 
-      <!-- 2. 5-Day Chip Money-Flow & Value Confluence Screener -->
-      <section id="sec-chip-screen" class="section-card" aria-label="籌碼資金流向與價值共振選股">
+      <!-- 2. 5-Day Mainstream Chip Money-Flow & Value Confluence Screener -->
+      <section id="sec-chip-screen" class="section-card" aria-label="主流籌碼資金流向與價值共振選股">
         <div class="section-header">
           <div class="section-title-group">
-            <h2 class="section-title">近 5 日籌碼資金流向與價值共振選股</h2>
-            <span id="chipScreenMetaSub" class="section-sub">載入近 5 個交易日三大法人與個股資券明細…</span>
+            <h2 class="section-title">近 5 日主流籌碼資金流向選股</h2>
+            <span id="chipScreenMetaSub" class="section-sub">載入近 5 個交易日主流成交值前 150 大法人與資券明細…</span>
           </div>
           <div class="tab-bar" id="chipScreenTabs" role="tablist">
             <button class="tab-btn active" data-tab="value_chip_confluence">價值×籌碼共振</button>
             <button class="tab-btn" data-tab="both_buy_5d">土洋合擊(5日)</button>
             <button class="tab-btn" data-tab="trust_streak_picks">投信連買認養</button>
-            <button class="tab-btn" data-tab="smart_money_accumulation">法人買・散戶賣</button>
             <button class="tab-btn" data-tab="foreign_inflow_5d">外資大額流入</button>
+            <button class="tab-btn" data-tab="inst_outflow_5d">主力撤退避雷</button>
           </div>
         </div>
 
@@ -346,54 +346,19 @@
                 <th>代號 / 名稱</th>
                 <th>產業</th>
                 <th class="num">現價</th>
-                <th class="num">內在價(折價)</th>
+                <th class="num">成交值(排行)</th>
+                <th id="chipCol5Head" class="num">內在價(折價)</th>
                 <th class="num">5日外資(億)</th>
                 <th class="num">5日投信(億)</th>
                 <th class="num">5日合計(億)</th>
-                <th class="num">連買 / 主導</th>
                 <th class="num">融資增減</th>
-                <th class="num">評分</th>
                 <th>籌碼訊號</th>
                 <th class="num local-only">追蹤</th>
               </tr>
             </thead>
             <tbody id="chipScreenBody">
-              <tr><td colspan="12" class="empty-state">正在彙整近 5 日法人連買、資券變化與價值安全邊際…</td></tr>
+              <tr><td colspan="11" class="empty-state">正在彙整近 5 日主流成交值前 150 大法人連買與資券變化…</td></tr>
             </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 3. Single-Day Institutional Buy/Sell Rankings -->
-      <section id="sec-chips" class="section-card" aria-label="單日法人個股買賣超排行">
-        <div class="section-header">
-          <div class="section-title-group">
-            <h2 class="section-title">單日三大法人個股買賣超排行</h2>
-            <span class="section-sub">單位：張數</span>
-          </div>
-          <div class="tab-bar" id="chipTabs" role="tablist">
-            <button class="tab-btn active" data-tab="both_buy_top">土洋同買</button>
-            <button class="tab-btn" data-tab="foreign_buy_top">外資買超</button>
-            <button class="tab-btn" data-tab="foreign_sell_top">外資賣超</button>
-            <button class="tab-btn" data-tab="trust_buy_top">投信買超</button>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>代號 / 名稱</th>
-                <th class="num">收盤價</th>
-                <th class="num">漲跌幅</th>
-                <th class="num">外資(張)</th>
-                <th class="num">投信(張)</th>
-                <th class="num">自營商(張)</th>
-                <th class="num">三大合計(張)</th>
-                <th class="num local-only">追蹤</th>
-              </tr>
-            </thead>
-            <tbody id="chipTableBody"></tbody>
           </table>
         </div>
       </section>

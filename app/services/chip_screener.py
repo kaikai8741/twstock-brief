@@ -14,11 +14,26 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+MAINSTREAM_TOP_N = 150
+MAINSTREAM_MIN_TURNOVER_YI = 3.0
+
+
 def _count_streak(daily_values: list[int]) -> int:
     """Count consecutive positive buying days starting from the newest day (index 0)."""
     streak = 0
     for val in daily_values:
         if val > 0:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def _count_sell_streak(daily_values: list[int]) -> int:
+    """Count consecutive negative selling days starting from the newest day (index 0)."""
+    streak = 0
+    for val in daily_values:
+        if val < 0:
             streak += 1
         else:
             break
@@ -32,8 +47,9 @@ def score_stock_chips(
     margin_row: dict[str, Any] | None,
     industry: str = "其他",
     value_eval: dict[str, Any] | None = None,
+    turnover_rank: int | None = None,
 ) -> dict[str, Any] | None:
-    """Compute 5-day institutional money flow, streaks, margin cleanliness, and 100-pt chip score."""
+    """Compute 5-day institutional money flow, streaks, turnover rank, margin cleanliness, and chip score."""
     if not (len(code) == 4 and code.isdigit() and not code.startswith("00")):
         return None
 
@@ -65,6 +81,9 @@ def score_stock_chips(
     f_streak = _count_streak(f_series)
     t_streak = _count_streak(t_series)
     tot_streak = _count_streak(tot_series)
+    f_sell_streak = _count_sell_streak(f_series)
+    t_sell_streak = _count_sell_streak(t_series)
+    tot_sell_streak = _count_sell_streak(tot_series)
 
     # Institutional dominance: % of today's volume absorbed by net institutional buying
     inst_dom_1d_pct = round(tot_1d / volume_lots * 100.0, 1) if volume_lots > 0 else 0.0
@@ -78,17 +97,17 @@ def score_stock_chips(
     short_balance = int(m.get("short_balance") or 0)
     sm_ratio = float(m.get("short_margin_ratio_pct") or 0.0)
 
-    # --- 100-Point Chip & Money-Flow Score ---
+    # --- 100-Point Chip & Money-Flow Score (Mainstream Liquidity Weighted) ---
     # 1. 5-Day Institutional Net Inflow Value & Lots (30 pts)
-    s_inflow_val = _clamp(tot_5d_yi / 8.0, 0.0, 1.0) * 20.0
-    s_inflow_lots = _clamp(tot_5d / 4000.0, 0.0, 1.0) * 10.0
+    s_inflow_val = _clamp(tot_5d_yi / 10.0, 0.0, 1.0) * 22.0
+    s_inflow_lots = _clamp(tot_5d / 4000.0, 0.0, 1.0) * 8.0
     score_inflow = s_inflow_val + s_inflow_lots
 
-    # 2. Streak Continuity (25 pts: trust streak weighted slightly higher for Taiwan swing alpha)
+    # 2. Streak Continuity (22 pts)
     score_streak = (
-        _clamp(tot_streak / 5.0, 0.0, 1.0) * 11.0
-        + _clamp(t_streak / 4.0, 0.0, 1.0) * 8.0
-        + _clamp(f_streak / 4.0, 0.0, 1.0) * 6.0
+        _clamp(tot_streak / 5.0, 0.0, 1.0) * 10.0
+        + _clamp(t_streak / 4.0, 0.0, 1.0) * 7.0
+        + _clamp(f_streak / 4.0, 0.0, 1.0) * 5.0
     )
 
     # 3. Foreign + Trust Consensus (15 pts)
@@ -104,41 +123,60 @@ def score_stock_chips(
     elif f_1d < -500 or t_1d < -300:
         score_consensus = max(0.0, score_consensus - 4.0)
 
-    # 4. Today's Absorption Dominance (15 pts)
-    score_dom = _clamp(inst_dom_1d_pct / 25.0, 0.0, 1.0) * 15.0 if tot_1d > 0 else 0.0
+    # 4. Mainstream Liquidity & Turnover Standing (10 pts)
+    if turnover_rank is not None and turnover_rank > 0:
+        s_rank = _clamp((160.0 - turnover_rank) / 140.0, 0.0, 1.0) * 6.0
+    else:
+        s_rank = _clamp(trade_value_yi / 15.0, 0.0, 1.0) * 6.0
+    s_tv = _clamp(trade_value_yi / 20.0, 0.0, 1.0) * 4.0
+    score_liquidity = s_rank + s_tv
 
-    # 5. Margin Cleanliness: Smart Money Buying + Retail Selling (15 pts)
-    score_margin = 6.0  # neutral base
+    # 5. Today's Absorption Dominance (10 pts; dampened so thin small-caps don't dominate)
+    score_dom = _clamp(inst_dom_1d_pct / 25.0, 0.0, 1.0) * 10.0 if tot_1d > 0 else 0.0
+
+    # 6. Margin Cleanliness: Smart Money Buying + Retail Selling (13 pts)
+    score_margin = 5.0
     if tot_5d > 0 and margin_diff < 0:
-        # Retail margin dropping while institutions accumulate = golden chip handover
-        score_margin += 5.0
+        score_margin += 4.5
     elif margin_diff > 0 and tot_1d > 0 and margin_diff > tot_1d:
-        # Retail chasing harder than institutions
-        score_margin -= 3.5
+        score_margin -= 3.0
     if margin_usage <= 15.0:
-        score_margin += 2.0
+        score_margin += 1.5
     elif margin_usage >= 45.0:
-        score_margin -= 2.5
+        score_margin -= 2.0
     if sm_ratio >= 15.0 and tot_5d > 0:
         score_margin += 2.0
-    score_margin = _clamp(score_margin, 0.0, 15.0)
+    score_margin = _clamp(score_margin, 0.0, 13.0)
 
-    chip_score = round(score_inflow + score_streak + score_consensus + score_dom + score_margin, 1)
+    chip_score = round(
+        score_inflow + score_streak + score_consensus + score_liquidity + score_dom + score_margin,
+        1,
+    )
 
     # Signals & tags
     signals: list[str] = []
-    if both_buy_5d and f_1d >= 0 and t_1d >= 0:
-        signals.append("土洋合擊")
-    if t_streak >= 3:
-        signals.append(f"投信連買{t_streak}日")
-    if f_streak >= 3:
-        signals.append(f"外資連買{f_streak}日")
-    if tot_5d > 0 and margin_diff < -30:
-        signals.append("法人買＋融資減")
-    if inst_dom_1d_pct >= 15.0:
-        signals.append(f"主力吸籌{inst_dom_1d_pct:.0f}%")
-    if sm_ratio >= 15.0 and tot_5d > 0:
-        signals.append(f"券資比{sm_ratio:.0f}%")
+    if tot_5d < 0 and tot_1d < 0:
+        if f_5d < 0 and t_5d < 0:
+            signals.append("土洋同賣")
+        if tot_sell_streak >= 3:
+            signals.append(f"連賣{tot_sell_streak}日")
+        if tot_5d_yi <= -5.0:
+            signals.append("主力撤退")
+        if margin_diff > 100:
+            signals.append("法人賣＋融資增")
+    else:
+        if both_buy_5d and f_1d >= 0 and t_1d >= 0:
+            signals.append("土洋合擊")
+        if t_streak >= 3:
+            signals.append(f"投信連買{t_streak}日")
+        if f_streak >= 3:
+            signals.append(f"外資連買{f_streak}日")
+        if tot_5d > 0 and margin_diff < -30:
+            signals.append("法人買＋融資減")
+        if inst_dom_1d_pct >= 15.0:
+            signals.append(f"主力吸籌{inst_dom_1d_pct:.0f}%")
+        if sm_ratio >= 15.0 and tot_5d > 0:
+            signals.append(f"券資比{sm_ratio:.0f}%")
 
     # Value × Chip Double Confluence Integration
     val_summary = None
@@ -165,6 +203,11 @@ def score_stock_chips(
             "trend_label": value_eval.get("trend_label", "中性"),
         }
 
+    is_mainstream = (
+        trade_value_yi >= MAINSTREAM_MIN_TURNOVER_YI
+        and (turnover_rank is None or turnover_rank <= MAINSTREAM_TOP_N)
+    )
+
     return {
         "code": code,
         "name": quote.get("name") or code,
@@ -173,6 +216,8 @@ def score_stock_chips(
         "change_pct": round(float(quote.get("change_pct") or 0.0), 2),
         "volume_lots": volume_lots,
         "trade_value_yi": round(trade_value_yi, 2),
+        "turnover_rank": turnover_rank,
+        "is_mainstream": is_mainstream,
         "foreign_1d_lots": f_1d,
         "trust_1d_lots": t_1d,
         "dealer_1d_lots": d_1d,
@@ -187,6 +232,9 @@ def score_stock_chips(
         "foreign_streak": f_streak,
         "trust_streak": t_streak,
         "total_streak": tot_streak,
+        "foreign_sell_streak": f_sell_streak,
+        "trust_sell_streak": t_sell_streak,
+        "total_sell_streak": tot_sell_streak,
         "inst_dom_1d_pct": inst_dom_1d_pct,
         "margin_balance": margin_balance,
         "margin_diff": margin_diff,
@@ -202,7 +250,7 @@ def score_stock_chips(
 
 
 def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
-    """Run full-market 5-day chip money-flow screen + Value × Smart-Money double confluence."""
+    """Run full-market 5-day chip money-flow screen filtered to Top-150 mainstream liquidity stocks."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_fund = pool.submit(fetch_fundamentals_bundle, force_refresh)
         f_t86 = pool.submit(fetch_t86_multi_day, 5, force_refresh)
@@ -223,7 +271,24 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
     margin_by_code = margin_bundle.get("by_code") or {}
     latest_inst = t86_sessions[0]["by_code"] if t86_sessions else {}
 
-    # Track 5-day institutional money flow by TWSE industry (in 億元)
+    # Compute full-market regular-stock turnover rank (1 = highest daily trade value in 億元)
+    regular_by_tv = sorted(
+        [
+            (code, float(q.get("trade_value_yi") or 0.0))
+            for code, q in stocks.items()
+            if len(code) == 4 and code.isdigit() and not code.startswith("00")
+        ],
+        key=lambda x: x[1],
+        reverse=True,
+    )
+    turnover_rank_map = {code: idx + 1 for idx, (code, _) in enumerate(regular_by_tv)}
+    rank_cutoff_yi = (
+        round(regular_by_tv[MAINSTREAM_TOP_N - 1][1], 2)
+        if len(regular_by_tv) >= MAINSTREAM_TOP_N
+        else MAINSTREAM_MIN_TURNOVER_YI
+    )
+
+    # Track 5-day institutional money flow by TWSE industry (in 億元) across all regular stocks
     sector_flow: dict[str, dict[str, float]] = defaultdict(
         lambda: {"foreign_5d_yi": 0.0, "trust_5d_yi": 0.0, "total_5d_yi": 0.0, "total_1d_yi": 0.0}
     )
@@ -280,9 +345,12 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
             margin_row=margin_by_code.get(code),
             industry=industry,
             value_eval=val_eval,
+            turnover_rank=turnover_rank_map.get(code),
         )
         if item:
             evaluated.append(item)
+
+    mainstream = [x for x in evaluated if x["is_mainstream"]]
 
     # Sector 5-day money flow summary (Top 8 inflows & Top 6 outflows)
     sector_list = [
@@ -298,11 +366,11 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
     ]
     sector_list.sort(key=lambda x: x["total_5d_yi"], reverse=True)
 
-    # Bucket 1: 🔥 Value × Smart Money Double Confluence (Quality Value + Positive 5D Institutional Flow)
+    # Bucket 1: Value × Smart Money Double Confluence (Mainstream Top-150 + Undervalued + 5D Inst Inflow)
     value_chip_confluence = sorted(
         [
             x
-            for x in evaluated
+            for x in mainstream
             if x["value"] is not None
             and not x["value"]["is_peak_cycle"]
             and not x["value"]["is_vc_holding"]
@@ -310,63 +378,64 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
             and not x["value"].get("is_falling_knife", False)
             and x["value"]["margin_of_safety_pct"] >= 0.0
             and x["total_5d_lots"] > 0
-            and x["total_5d_yi"] >= 0.15
+            and x["total_5d_yi"] >= 0.5
         ],
         key=lambda x: x["confluence_score"] or 0.0,
         reverse=True,
     )[:15]
 
-    # Bucket 2: 🤝 Foreign + Trust 5-Day Co-Buy (土洋合擊)
+    # Bucket 2: Foreign + Trust 5-Day Co-Buy (主流土洋合擊)
     both_buy_5d = sorted(
         [
             x
-            for x in evaluated
+            for x in mainstream
             if x["foreign_5d_lots"] >= 200
             and x["trust_5d_lots"] >= 100
             and x["total_1d_lots"] >= 0
-            and x["total_5d_yi"] >= 0.5
+            and x["total_5d_yi"] >= 1.0
         ],
         key=lambda x: (x["chip_score"], x["total_5d_yi"]),
         reverse=True,
     )[:12]
 
-    # Bucket 3: 🏦 Investment Trust Consecutive Buying (投信連買認養，且三大合計淨流入避開土洋對作)
+    # Bucket 3: Investment Trust Consecutive Buying (主流投信連買認養)
     trust_streak_picks = sorted(
         [
             x
-            for x in evaluated
+            for x in mainstream
             if x["trust_streak"] >= 3
             and x["trust_5d_lots"] >= 200
-            and x["trust_5d_yi"] >= 0.3
+            and x["trust_5d_yi"] >= 0.5
             and x["total_5d_yi"] > 0
         ],
         key=lambda x: (x["trust_streak"], x["trust_5d_yi"]),
         reverse=True,
     )[:12]
 
-    # Bucket 4: 💎 Smart Money Buying + Retail Margin Dropping (法人買、散戶賣／資減鎖碼)
-    smart_money_accumulation = sorted(
-        [
-            x
-            for x in evaluated
-            if x["total_5d_lots"] >= 500
-            and x["total_1d_lots"] >= 100
-            and x["margin_diff"] < -20
-            and x["inst_dom_1d_pct"] >= 8.0
-        ],
-        key=lambda x: (x["chip_score"], x["inst_dom_1d_pct"]),
-        reverse=True,
-    )[:12]
-
-    # Bucket 5: ⚡ Foreign 5-Day Heavy Money Inflow (外資大額資金流向，且三大合計淨流入)
+    # Bucket 4: Foreign 5-Day Heavy Money Inflow (主流外資大額流入)
     foreign_inflow_5d = sorted(
         [
             x
-            for x in evaluated
-            if x["foreign_5d_yi"] >= 2.0 and x["foreign_1d_lots"] >= 0 and x["total_5d_yi"] > 0
+            for x in mainstream
+            if x["foreign_5d_yi"] >= 3.0 and x["foreign_1d_lots"] >= 0 and x["total_5d_yi"] > 0
         ],
         key=lambda x: x["foreign_5d_yi"],
         reverse=True,
+    )[:12]
+
+    # Bucket 5: Institutional Heavy Outflow / Retreat Warning (主流主力撤退避雷)
+    inst_outflow_5d = sorted(
+        [
+            x
+            for x in mainstream
+            if x["total_5d_yi"] <= -3.0
+            and x["total_1d_lots"] < 0
+            and (
+                (x["foreign_5d_lots"] < 0 and x["trust_5d_lots"] < 0)
+                or x["total_sell_streak"] >= 3
+            )
+        ],
+        key=lambda x: x["total_5d_yi"],
     )[:12]
 
     dates_used = [s["date"] for s in t86_sessions]
@@ -377,7 +446,11 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
             "dates": dates_used,
             "margin_date": margin_bundle.get("date", ""),
             "scanned_stocks": len(evaluated),
+            "mainstream_scanned": len(mainstream),
+            "mainstream_top_n": MAINSTREAM_TOP_N,
+            "mainstream_cutoff_yi": max(MAINSTREAM_MIN_TURNOVER_YI, rank_cutoff_yi),
             "confluence_count": len(value_chip_confluence),
+            "outflow_count": len(inst_outflow_5d),
         },
         "sector_money_flow": {
             "inflow_top": sector_list[:8],
@@ -386,16 +459,19 @@ def run_chip_moneyflow_screen(force_refresh: bool = False) -> dict[str, Any]:
         "value_chip_confluence": value_chip_confluence,
         "both_buy_5d": both_buy_5d,
         "trust_streak_picks": trust_streak_picks,
-        "smart_money_accumulation": smart_money_accumulation,
         "foreign_inflow_5d": foreign_inflow_5d,
+        "inst_outflow_5d": inst_outflow_5d,
     }
 
 
 def format_chip_screen_markdown(result: dict[str, Any]) -> str:
     meta = result["meta"]
     lines = [
-        f"# 台股籌碼資金流向與價值共振選股報告｜{meta['latest_date']}",
-        f"> 統計區間：近 {meta['window_days']} 個交易日（{' ~ '.join(reversed(meta['dates'])) if meta['dates'] else ''}）｜掃描 {meta['scanned_stocks']} 檔活躍上市股",
+        f"# 台股主流籌碼資金流向與價值共振選股報告｜{meta['latest_date']}",
+        (
+            f"> 統計區間：近 {meta['window_days']} 個交易日（{' ~ '.join(reversed(meta['dates'])) if meta['dates'] else ''}）"
+            f"｜限成交值前 {meta.get('mainstream_top_n', MAINSTREAM_TOP_N)} 大主流股（門檻 ≥ {meta.get('mainstream_cutoff_yi', MAINSTREAM_MIN_TURNOVER_YI):.1f} 億，共 {meta.get('mainstream_scanned', 0)} 檔）"
+        ),
         "",
         "## 一、近 5 日產業籌碼資金流向（億元）",
         "| 淨流入前段產業 | 外資5日(億) | 投信5日(億) | 三大合計(億) |",
@@ -413,29 +489,32 @@ def format_chip_screen_markdown(result: dict[str, Any]) -> str:
             lines.append("_本期無符合條件標的_")
             return
         if include_val:
-            lines.append("| 代號 | 名稱 | 產業 | 現價 | 內在價(MoS) | PE/ROE | 5日法人(億) | 連買 | 融資變化 | 籌碼分 | 雙重共振分 | 訊號 |")
-            lines.append("| --- | --- | --- | ---: | ---: | :---: | ---: | :---: | ---: | ---: | ---: | --- |")
+            lines.append("| 代號 | 名稱 | 產業 | 現價 | 成交值(排行) | 內在價(MoS) | 5日法人(億) | 融資變化 | 共振分 | 訊號 |")
+            lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
             for x in rows:
                 v = x["value"] or {}
+                rk = f"#{x['turnover_rank']}" if x.get("turnover_rank") else "-"
                 lines.append(
                     f"| {x['code']} | {x['name']} | {x['industry']} | {x['price']:,.1f} | "
+                    f"{x['trade_value_yi']:.1f}億 ({rk}) | "
                     f"{v.get('intrinsic_value', 0):,.1f} ({v.get('margin_of_safety_pct', 0):.1f}%) | "
-                    f"{v.get('pe', 0):.1f} / {v.get('roe_pct', 0):.1f}% | {x['total_5d_yi']:+,.2f} | "
-                    f"{x['total_streak']}日 | {x['margin_diff']:+,}張 | {x['chip_score']} | **{x['confluence_score']}** | {'、'.join(x['signals'])} |"
+                    f"{x['total_5d_yi']:+,.2f} | {x['margin_diff']:+,}張 | **{x['confluence_score']}** | {'、'.join(x['signals'])} |"
                 )
         else:
-            lines.append("| 代號 | 名稱 | 產業 | 現價 | 漲跌幅 | 外資5日(億) | 投信5日(億) | 5日合計(億) | 買盤主導 | 融資變化 | 籌碼分 | 訊號 |")
-            lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+            lines.append("| 代號 | 名稱 | 產業 | 現價 | 成交值(排行) | 漲跌幅 | 外資5日(億) | 投信5日(億) | 5日合計(億) | 融資變化 | 訊號 |")
+            lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
             for x in rows:
+                rk = f"#{x['turnover_rank']}" if x.get("turnover_rank") else "-"
                 lines.append(
-                    f"| {x['code']} | {x['name']} | {x['industry']} | {x['price']:,.1f} | {x['change_pct']:+.2f}% | "
+                    f"| {x['code']} | {x['name']} | {x['industry']} | {x['price']:,.1f} | "
+                    f"{x['trade_value_yi']:.1f}億 ({rk}) | {x['change_pct']:+.2f}% | "
                     f"{x['foreign_5d_yi']:+,.2f} | {x['trust_5d_yi']:+,.2f} | **{x['total_5d_yi']:+,.2f}** | "
-                    f"{x['inst_dom_1d_pct']:.1f}% | {x['margin_diff']:+,}張 | **{x['chip_score']}** | {'、'.join(x['signals'])} |"
+                    f"{x['margin_diff']:+,}張 | {'、'.join(x['signals'])} |"
                 )
 
-    _tbl("二、🔥 價值 × 籌碼 雙重共振精選（好公司低估＋法人資金進場）", result["value_chip_confluence"], include_val=True)
-    _tbl("三、🤝 土洋合擊（近 5 日外資與投信同步大買）", result["both_buy_5d"])
-    _tbl("四、🏦 投信連買認養（連續買超 ≥ 3 日）", result["trust_streak_picks"])
-    _tbl("五、💎 法人買・散戶賣（資減鎖碼結構）", result["smart_money_accumulation"])
-    _tbl("六、⚡ 外資 5 日大額資金淨流入前段", result["foreign_inflow_5d"])
+    _tbl("二、價值 × 籌碼共振精選（主流前 150 大＋低估＋法人買超）", result["value_chip_confluence"], include_val=True)
+    _tbl("三、土洋合擊（近 5 日外資與投信同步大買）", result["both_buy_5d"])
+    _tbl("四、投信連買認養（連續買超 ≥ 3 日）", result["trust_streak_picks"])
+    _tbl("五、外資 5 日大額資金淨流入前段", result["foreign_inflow_5d"])
+    _tbl("六、主力撤退避雷（近 5 日法人大額賣超警戒）", result.get("inst_outflow_5d") or [])
     return "\n".join(lines) + "\n"

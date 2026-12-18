@@ -189,6 +189,7 @@ body.us-colors {
   font-weight: 600;
   padding: 5px 12px;
   border-radius: 7px;
+  white-space: nowrap;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -266,8 +267,9 @@ html, body {
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }
 
 .brand h1 {
@@ -277,14 +279,16 @@ html, body {
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--ink-primary);
+  white-space: nowrap;
 }
 
 .brand-meta {
   font-size: 12.5px;
   color: var(--ink-muted);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .mode-switch {
@@ -876,6 +880,24 @@ html, body {
   color: var(--accent-navy);
 }
 
+.badge-sell {
+  background: rgba(27, 138, 90, 0.14);
+  color: var(--down);
+}
+
+.rank-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-muted);
+  color: var(--ink-secondary);
+  border: 1px solid var(--line-hairline);
+}
+
 /* ---------- Sector Horizontal Bars ---------- */
 .sector-columns {
   display: grid;
@@ -1243,6 +1265,13 @@ html, body {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+/* 盤前早報 / 盤後總整理 switch: always the right-most control on TW & US pages */
+.masthead-mode {
+  order: 99;
 }
 
 .subnav-wrap {
@@ -1463,6 +1492,19 @@ body.static-mode .local-only {
   .masthead-inner, .page-shell, .subnav {
     padding-left: 14px;
     padding-right: 14px;
+  }
+  .masthead-controls {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .masthead-mode {
+    order: -1;
+    width: 100%;
+  }
+  .masthead-mode .mode-btn {
+    flex: 1;
+    text-align: center;
   }
   .subnav-btn {
     padding: 10px 12px;

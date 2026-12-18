@@ -159,34 +159,45 @@ def _build_chip_rankings(
 
     def enrich(row: dict[str, Any]) -> dict[str, Any]:
         q = all_stocks.get(row["code"], {})
+        close = float(q.get("close") or 0.0)
         return {
             **row,
-            "close": q.get("close", 0.0),
+            "close": close,
             "change_pct": q.get("change_pct", 0.0),
             "volume_lots": q.get("volume_lots", 0),
+            "trade_value_yi": q.get("trade_value_yi", 0.0),
+            "foreign_yi": round(row["foreign_lots"] * close / 1e5, 2) if close > 0 else 0.0,
+            "trust_yi": round(row["trust_lots"] * close / 1e5, 2) if close > 0 else 0.0,
+            "total_yi": round(row["total_lots"] * close / 1e5, 2) if close > 0 else 0.0,
         }
 
+    regular_rows = [r for r in rows if _is_regular_stock(r["code"])]
+
+    def _val_key(row: dict[str, Any], field: str) -> float:
+        close = float((all_stocks.get(row["code"]) or {}).get("close") or 0.0)
+        return row[field] * close if close > 0 else float(row[field])
+
     foreign_buy = sorted(
-        [r for r in rows if r["foreign_lots"] > 0],
-        key=lambda x: x["foreign_lots"],
+        [r for r in regular_rows if r["foreign_lots"] > 0],
+        key=lambda x: _val_key(x, "foreign_lots"),
         reverse=True,
     )[:10]
     foreign_sell = sorted(
-        [r for r in rows if r["foreign_lots"] < 0],
-        key=lambda x: x["foreign_lots"],
+        [r for r in regular_rows if r["foreign_lots"] < 0],
+        key=lambda x: _val_key(x, "foreign_lots"),
     )[:10]
     trust_buy = sorted(
-        [r for r in rows if r["trust_lots"] > 0],
-        key=lambda x: x["trust_lots"],
+        [r for r in regular_rows if r["trust_lots"] > 0],
+        key=lambda x: _val_key(x, "trust_lots"),
         reverse=True,
     )[:10]
     both_buy = sorted(
         [
             r
-            for r in rows
-            if _is_regular_stock(r["code"]) and r["foreign_lots"] >= 200 and r["trust_lots"] >= 100
+            for r in regular_rows
+            if r["foreign_lots"] >= 200 and r["trust_lots"] >= 100
         ],
-        key=lambda x: x["foreign_lots"] + x["trust_lots"] * 2,
+        key=lambda x: _val_key(x, "foreign_lots") + _val_key(x, "trust_lots") * 1.5,
         reverse=True,
     )[:10]
 

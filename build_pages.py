@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -23,10 +24,18 @@ STATIC_DIR = BASE_DIR / "static"
 DIST_DIR = BASE_DIR / "dist"
 
 
-def _patch_html_for_static_pages(html_text: str) -> str:
-    """Rewrite absolute /static/, /, /us paths to relative paths & inject STATIC_MODE flag."""
+def _asset_version(fname: str) -> str:
+    data = (STATIC_DIR / fname).read_bytes()
+    return hashlib.sha256(data).hexdigest()[:8]
+
+
+def _patch_html_for_static_pages(html_text: str, asset_versions: dict[str, str] | None = None) -> str:
+    """Rewrite absolute /static/, /, /us paths to relative paths, add cache-busters & inject STATIC_MODE flag."""
     patched = html_text.replace('href="/static/', 'href="./static/')
     patched = patched.replace('src="/static/', 'src="./static/')
+    versions = asset_versions or {f: _asset_version(f) for f in ("styles.css", "app.js", "us.js")}
+    for fname, ver in versions.items():
+        patched = patched.replace(f'./static/{fname}"', f'./static/{fname}?v={ver}"')
     patched = patched.replace('href="/" class="market-nav-link', 'href="./index.html" class="market-nav-link')
     patched = patched.replace('href="/us" class="market-nav-link', 'href="./us.html" class="market-nav-link')
     flag_script = "<script>window.STATIC_MODE = true;</script>\n"
@@ -41,14 +50,16 @@ def build_static_site(use_cache: bool = False, use_ai: bool = True) -> Path:
     (DIST_DIR / "data").mkdir(parents=True, exist_ok=True)
     (DIST_DIR / "reports").mkdir(parents=True, exist_ok=True)
 
-    # Copy CSS/JS assets
+    # Copy CSS/JS assets and compute cache-busting hashes
+    asset_versions: dict[str, str] = {}
     for fname in ("styles.css", "app.js", "us.js"):
         shutil.copy2(STATIC_DIR / fname, DIST_DIR / "static" / fname)
+        asset_versions[fname] = _asset_version(fname)
 
     # Write static-adapted Taiwan & US HTML entrypoints
     for html_name in ("index.html", "us.html"):
         raw_html = (STATIC_DIR / html_name).read_text(encoding="utf-8")
-        (DIST_DIR / html_name).write_text(_patch_html_for_static_pages(raw_html), encoding="utf-8")
+        (DIST_DIR / html_name).write_text(_patch_html_for_static_pages(raw_html, asset_versions), encoding="utf-8")
 
     # Disable Jekyll on GitHub Pages
     (DIST_DIR / ".nojekyll").write_text("", encoding="utf-8")

@@ -478,14 +478,56 @@ class TestChipMoneyFlowScreener(unittest.TestCase):
             margin_row={"margin_balance": 5000, "margin_diff": -120, "margin_usage_pct": 8.0, "short_balance": 900, "short_diff": 50, "short_margin_ratio_pct": 18.0},
             industry="電腦及週邊設備業",
             value_eval=val_eval,
+            turnover_rank=25,
         )
         self.assertIsNotNone(res)
         self.assertEqual(res["total_streak"], 5)
         self.assertEqual(res["trust_streak"], 5)
+        self.assertEqual(res["turnover_rank"], 25)
+        self.assertTrue(res["is_mainstream"])
         self.assertGreaterEqual(res["chip_score"], 85.0)
         self.assertIn("土洋合擊", res["signals"])
         self.assertIn("法人買＋融資減", res["signals"])
         self.assertGreaterEqual(res["confluence_score"], 78.0)
+
+    def test_non_mainstream_filtered_and_outflow_signals_detected(self):
+        from app.services.briefing import _build_chip_rankings
+        from app.services.chip_screener import score_stock_chips
+
+        # Thin small-cap ranked #220 with 1.2億 turnover -> NOT mainstream
+        thin = score_stock_chips(
+            code="9917",
+            quote={"name": "中保科", "close": 105.0, "change_pct": 0.5, "volume_lots": 1100, "trade_value_yi": 1.2},
+            daily_flows=[{"f": 100, "t": 50, "d": 0, "tot": 150}] * 5,
+            margin_row=None,
+            turnover_rank=220,
+        )
+        self.assertIsNotNone(thin)
+        self.assertFalse(thin["is_mainstream"])
+
+        # Mainstream stock under heavy institutional selling -> outflow signals
+        outflow = score_stock_chips(
+            code="2317",
+            quote={"name": "鴻海", "close": 200.0, "change_pct": -2.5, "volume_lots": 30000, "trade_value_yi": 60.0},
+            daily_flows=[{"f": -1200, "t": -400, "d": -100, "tot": -1700}] * 4 + [{"f": 100, "t": 0, "d": 0, "tot": 100}],
+            margin_row={"margin_diff": 500},
+            turnover_rank=12,
+        )
+        self.assertIsNotNone(outflow)
+        self.assertTrue(outflow["is_mainstream"])
+        self.assertEqual(outflow["total_sell_streak"], 4)
+        self.assertIn("土洋同賣", outflow["signals"])
+        self.assertIn("主力撤退", outflow["signals"])
+
+        # Single-day rankings must exclude ETFs (00xxx)
+        ranked = _build_chip_rankings(
+            {
+                "00406A": {"code": "00406A", "name": "主動ETF", "foreign_lots": 50000, "trust_lots": 0, "dealer_lots": 0, "total_lots": 50000},
+                "2330": {"code": "2330", "name": "台積電", "foreign_lots": 2000, "trust_lots": 500, "dealer_lots": 0, "total_lots": 2500},
+            },
+            {"2330": {"close": 1000.0, "change_pct": 1.5, "volume_lots": 25000, "trade_value_yi": 250.0}},
+        )
+        self.assertEqual([r["code"] for r in ranked["foreign_buy_top"]], ["2330"])
 
 
 if __name__ == "__main__":

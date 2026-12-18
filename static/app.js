@@ -8,7 +8,6 @@ const state = {
   briefing: null,
   valueScreen: null,
   chipScreen: null,
-  activeChipTab: "both_buy_top",
   activeMoverTab: "strong",
   activeValueTab: "buffett_picks",
   activeChipScreenTab: "value_chip_confluence",
@@ -354,45 +353,6 @@ function renderChips(chips) {
       `;
     })
     .join("");
-
-  renderChipTable();
-}
-
-function renderChipTable() {
-  if (!state.briefing) return;
-  const rows = state.briefing.chips[state.activeChipTab] || [];
-  const tbody = $("chipTableBody");
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="empty-state">今日無符合條件的排行資料</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = rows
-    .map((r) => {
-      const watched = state.watchlistCodes.has(r.code);
-      return `
-        <tr>
-          <td>
-            <div class="stock-cell">
-              <span class="stock-code">${escapeHtml(r.code)}</span>
-              <span class="stock-name">${escapeHtml(r.name)}</span>
-            </div>
-          </td>
-          <td class="num">${r.close ? fmtNum(r.close, 2) : "--"}</td>
-          <td class="num ${clsSign(r.change_pct)}">${r.close ? fmtSigned(r.change_pct, 2, "%") : "--"}</td>
-          <td class="num ${clsSign(r.foreign_lots)}" style="font-weight:600;">${fmtIntSigned(r.foreign_lots)}</td>
-          <td class="num ${clsSign(r.trust_lots)}" style="font-weight:600;">${fmtIntSigned(r.trust_lots)}</td>
-          <td class="num ${clsSign(r.dealer_lots)}">${fmtIntSigned(r.dealer_lots)}</td>
-          <td class="num ${clsSign(r.total_lots)}">${fmtIntSigned(r.total_lots)}</td>
-          <td class="num local-only">
-            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
-              ${watched ? "已追蹤" : "+ 追蹤"}
-            </button>
-          </td>
-        </tr>
-      `;
-    })
-    .join("");
 }
 
 function renderSectors(sectors) {
@@ -573,7 +533,7 @@ async function loadBriefing({ mode = state.mode, refresh = false } = {}) {
     let data;
     if (window.STATIC_MODE) {
       const targetMode = mode === "premarket" ? "premarket" : "postmarket";
-      const res = await fetch(`./data/tw_${targetMode}.json`);
+      const res = await fetch(`./data/tw_${targetMode}.json`, { cache: "no-cache" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       data = await res.json();
     } else {
@@ -797,16 +757,6 @@ function bindEvents() {
     if (VALID_VIEWS.includes(hashView) && hashView !== state.activeView) {
       switchPrimaryView(hashView, { updateHash: false, scrollTop: true });
     }
-  });
-
-  // Chip tabs
-  $("chipTabs")?.addEventListener("click", (e) => {
-    const btn = e.target.closest(".tab-btn");
-    if (!btn) return;
-    $("chipTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    state.activeChipTab = btn.dataset.tab;
-    renderChipTable();
   });
 
   // Mover tabs
@@ -1104,7 +1054,7 @@ function renderValueScreenTable() {
 async function loadValueScreen(refresh = false) {
   try {
     const url = window.STATIC_MODE ? "./data/tw_value.json" : `/api/value-screen?refresh=${refresh ? "true" : "false"}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.valueScreen = await res.json();
     renderValueScreenTable();
@@ -1135,8 +1085,10 @@ function renderChipScreen() {
   const rangeStr = (meta.dates && meta.dates.length >= 2)
     ? `${meta.dates[meta.dates.length - 1]} ~ ${meta.dates[0]}`
     : (meta.latest_date || "");
+  const topN = meta.mainstream_top_n || 150;
+  const cutYi = meta.mainstream_cutoff_yi ? fmtNum(meta.mainstream_cutoff_yi, 1) : "3.0";
   $("chipScreenMetaSub").textContent =
-    `區間 ${rangeStr}（近 ${meta.window_days || 5} 交易日）｜掃描 ${meta.scanned_stocks || 0} 檔活躍上市股｜價值×籌碼共振 ${meta.confluence_count || 0} 檔`;
+    `區間 ${rangeStr}（近 ${meta.window_days || 5} 交易日）｜限成交值前 ${topN} 大主流股（≥${cutYi} 億，共 ${meta.mainstream_scanned || 0} 檔）｜價值共振 ${meta.confluence_count || 0} 檔`;
 
   const chipBadge = $("navBadgeChips");
   if (chipBadge && meta.confluence_count > 0) {
@@ -1173,25 +1125,39 @@ function renderChipScreen() {
 
   // Render selected bucket table
   const tab = state.activeChipScreenTab;
+  const isValTab = tab === "value_chip_confluence";
+  const isOutflowTab = tab === "inst_outflow_5d";
+  const col5Head = $("chipCol5Head");
+  if (col5Head) {
+    col5Head.textContent = isValTab ? "內在價(折價)" : "當日漲跌";
+  }
+
   const rows = data[tab] || [];
   const tbody = $("chipScreenBody");
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="12" class="empty-state">此籌碼選股池目前無符合條件標的</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">此主流籌碼池目前無符合條件標的</td></tr>`;
     return;
   }
 
   tbody.innerHTML = rows
     .map((x) => {
       const watched = state.watchlistCodes.has(x.code);
-      const valCell = x.value
-        ? `<span class="mono">${fmtNum(x.value.intrinsic_value, 1)}</span> <span class="num ${x.value.margin_of_safety_pct >= 10 ? "up" : "flat"}" style="font-size:12px;">(${fmtNum(x.value.margin_of_safety_pct, 1)}%)</span>`
-        : `<span class="section-sub">—</span>`;
-      const scoreCell = tab === "value_chip_confluence" && x.confluence_score !== null
-        ? `<strong>${fmtNum(x.confluence_score, 1)}</strong> <span class="section-sub">(籌${fmtNum(x.chip_score, 0)})</span>`
-        : `<strong>${fmtNum(x.chip_score, 1)}</strong>`;
+      const rankHtml = x.turnover_rank ? `<span class="rank-pill">#${x.turnover_rank}</span>` : "";
+      const tvCell = `<span class="mono">${fmtNum(x.trade_value_yi, 1)}億</span>${rankHtml}`;
+      const col5Cell = isValTab
+        ? (x.value
+            ? `<span class="mono">${fmtNum(x.value.intrinsic_value, 1)}</span> <span class="num ${x.value.margin_of_safety_pct >= 10 ? "up" : "flat"}" style="font-size:12px;">(${fmtNum(x.value.margin_of_safety_pct, 1)}%)</span>`
+            : `<span class="section-sub">—</span>`)
+        : `<span class="num ${clsSign(x.change_pct)}" style="font-weight:600;">${fmtSigned(x.change_pct, 2, "%")}</span>`;
+
+      const badgeCls = (s) => {
+        if (isOutflowTab || s.includes("賣") || s.includes("撤退")) return "badge-sell";
+        if (s.includes("土洋") || s.includes("融資減")) return "badge-watch";
+        return "badge-tag";
+      };
       const sigHtml = (x.signals || [])
         .slice(0, 2)
-        .map((s) => `<span class="badge ${s.includes("土洋") || s.includes("融資減") ? "badge-watch" : "badge-tag"}">${escapeHtml(s)}</span>`)
+        .map((s) => `<span class="badge ${badgeCls(s)}">${escapeHtml(s)}</span>`)
         .join(" ");
       const marginCls = x.margin_diff < 0 ? "up" : x.margin_diff > 200 ? "down" : "flat";
       return `
@@ -1204,13 +1170,12 @@ function renderChipScreen() {
           </td>
           <td><span class="section-sub">${escapeHtml(x.industry)}</span></td>
           <td class="num ${clsSign(x.change_pct)}">${fmtNum(x.price, 1)}</td>
-          <td class="num">${valCell}</td>
+          <td class="num">${tvCell}</td>
+          <td class="num">${col5Cell}</td>
           <td class="num ${clsSign(x.foreign_5d_yi)}">${fmtSigned(x.foreign_5d_yi, 1)}</td>
           <td class="num ${clsSign(x.trust_5d_yi)}">${fmtSigned(x.trust_5d_yi, 1)}</td>
           <td class="num ${clsSign(x.total_5d_yi)}" style="font-weight:700;">${fmtSigned(x.total_5d_yi, 1)}</td>
-          <td class="num"><span class="mono">${x.total_streak}日</span> · <span class="section-sub">${fmtNum(x.inst_dom_1d_pct, 0)}%</span></td>
           <td class="num ${marginCls}">${fmtIntSigned(x.margin_diff)}張</td>
-          <td class="num">${scoreCell}</td>
           <td class="signals-cell">${sigHtml || `<span class="section-sub">—</span>`}</td>
           <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(x.code)}" data-quick-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
@@ -1225,7 +1190,7 @@ function renderChipScreen() {
 async function loadChipScreen(refresh = false) {
   try {
     const url = window.STATIC_MODE ? "./data/tw_chips.json" : `/api/chip-screen?refresh=${refresh ? "true" : "false"}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.chipScreen = await res.json();
     renderChipScreen();
