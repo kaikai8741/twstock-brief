@@ -405,6 +405,12 @@ class TestValueScreener(unittest.TestCase):
         self.assertFalse(pullback["is_falling_knife"])
         self.assertEqual(pullback["trend_label"], "多頭拉回")
 
+        # Case 4: Newly listed stock (< 10 quarterly samples out of 3Y) must NOT have reliable hist PE
+        newly_listed_args = {**base_args, "hist_row": {"hist_pe_median": 24.0, "hist_pe_p25": 20.0, "hist_pe_p75": 28.0, "hist_pb_median": 4.0, "samples": 6}}
+        newly_listed = evaluate_stock_value(code="6944", **newly_listed_args)
+        self.assertIsNotNone(newly_listed)
+        self.assertFalse(newly_listed["has_reliable_hist_pe"])
+
 
 class TestUsMarketAndValue(unittest.TestCase):
     def test_us_value_screener_fcf_and_pe_models(self):

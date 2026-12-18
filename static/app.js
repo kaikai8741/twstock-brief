@@ -862,11 +862,11 @@ function fmtMarketCapYi(yi) {
 
 const VALUE_TAB_HINTS = {
   buffett_picks:
-    "<strong>順勢價值核心（2023–2026 回測 +150%、夏普 1.08）</strong>：主流中大型股 × 低於自身 4 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾。滑鼠移至內在價、PE 或趨勢標籤可查看完整拆解。",
+    "<strong>順勢價值核心（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：低於自身 3 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾。滑鼠移至內在價、PE 或趨勢標籤可查看完整拆解。",
   garp_picks:
-    "<strong>主流成長 GARP（2023–2026 回測 +287%、年化 +43%）</strong>：高 ROE（≥ 15%）× 法人估明年 EPS 雙位數成長（≥ 12%）× 前瞻 PEG ≤ 1.25 或低於常態 PE × 避開破年線空頭股。",
+    "<strong>主流成長 GARP（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：高 ROE（≥ 15%）× 法人估明年 EPS 雙位數成長（≥ 12%）× 前瞻 PEG ≤ 1.25 或低於常態 PE × 避開破年線空頭股。",
   moat_watchlist:
-    "<strong>護城河等回檔</strong>：市值 ≥ 300 億、基本面品質分 ≥ 36 且趨勢健康的產業龍頭，目前價位接近合理價（安全邊際 -15% ~ +12%），適合列入回檔觀察名單。",
+    "<strong>護城河等回檔（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：基本面品質分 ≥ 36 且趨勢健康的一線龍頭，目前價位接近合理價（安全邊際 -15% ~ +10%），適合列入回檔觀察名單。",
 };
 
 function renderTrendBadge(x) {
@@ -984,7 +984,7 @@ function renderValueScreenTable() {
         `TTM PE ${fmtNum(x.pe, 1)}x`,
         x.pe_cy ? `今年估PE ${fmtNum(x.pe_cy, 1)}x` : null,
         x.pe_ny ? `明年估PE ${fmtNum(x.pe_ny, 1)}x` : null,
-        (x.hist_pe_p25 && x.hist_pe_p75) ? `4年PE區間 ${fmtNum(x.hist_pe_p25, 1)}~${fmtNum(x.hist_pe_p75, 1)}x` : null,
+        (x.hist_pe_p25 && x.hist_pe_p75) ? `3年PE區間 ${fmtNum(x.hist_pe_p25, 1)}~${fmtNum(x.hist_pe_p75, 1)}x` : null,
         `PB ${fmtNum(x.pb, 2)}x`,
         x.dividend_yield ? `殖利率 ${fmtNum(x.dividend_yield, 1)}%` : null,
       ].filter(Boolean).join("｜");

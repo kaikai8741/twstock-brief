@@ -1,7 +1,7 @@
 """Value Investing Screener & Historical-PE / Forward-EPS / Trend Valuation Engine for Taiwan Stocks.
 
 Core Design Principles (2023–2026 Walk-Forward Backtest Verified):
-1. Stock-Specific Historical Normal P/E Anchor (4-year quarterly TWSE BWIBBU median) —
+1. Stock-Specific Historical Normal P/E Anchor (3-year quarterly TWSE BWIBBU median) —
    compares each company against its OWN historical valuation regime rather than forcing
    high-moat semiconductor/AI leaders into a flat traditional-industry low-PE box.
 2. Institutional Forward EPS & Forward PEG Integration (Analyst CY & NY EPS estimates) —
@@ -245,8 +245,8 @@ def evaluate_stock_value(
     else:
         fund_fair_pe = _clamp(fund_fair_pe, 9.5, 16.5)
 
-    # Require >= 6 quarters (~1.5+ years) to trust stock's own historical normal P/E directly
-    has_reliable_hist_pe = hist_samples >= 6 and hist_pe_median > 0
+    # Require >= 10 of 12 quarters (~3 full years listed) to trust stock's own 3-year normal P/E
+    has_reliable_hist_pe = hist_samples >= 10 and hist_pe_median > 0
     if has_reliable_hist_pe:
         if is_peak_cycle:
             normal_pe = min(hist_pe_median, 7.5)
@@ -576,15 +576,15 @@ def run_value_screen(
         and (not exclude_ky or not x["is_ky"])
     ]
 
-    # Mainstream Pool: mid/large-cap (>= 150億市值) + real liquidity or analyst coverage, excluding 創新板
+    # Mainstream Pool: large/mid-large cap (>= 500億市值), real liquidity (>= 5億),
+    # and full ~3-year listing history (>= 10/12 quarterly PE samples), excluding 創新板
     mainstream_pool = [
         x
         for x in steady_pool
         if (not x["is_tib"])
-        and (
-            (x["market_cap_yi"] >= 150.0 and (x["trade_value_yi"] >= 0.8 or x["has_analyst_est"]))
-            or (x["has_analyst_est"] and x["trade_value_yi"] >= 1.5)
-        )
+        and x["has_reliable_hist_pe"]
+        and x["market_cap_yi"] >= 500.0
+        and x["trade_value_yi"] >= 5.0
     ]
 
     # Anti-falling-knife trend filter: block deep downtrends before actionable buckets
@@ -612,8 +612,8 @@ def run_value_screen(
             return 1.5
         return 0.0
 
-    # Bucket 1: Trend Value Core (順勢價值核心) — Backtest Strategy B (+150.2%, Sharpe 1.08, MDD -20.8%)
-    # Mainstream + Anti-falling-knife + Revenue/EPS not contracting + Discounted vs own 4Y normal PE
+    # Bucket 1: Trend Value Core (順勢價值核心)
+    # Mainstream (>=500億市值, >=5億成交, 滿3年歷史PE) + Anti-falling-knife + Revenue/EPS not contracting
     buffett_picks = sorted(
         [
             x
@@ -621,7 +621,6 @@ def run_value_screen(
             if x["scores"]["quality"] >= 30.0
             and x["rev_ytd_yoy_pct"] >= 0.0
             and (x["eps_growth_ny_pct"] is None or x["eps_growth_ny_pct"] >= 0.0)
-            and (x["has_reliable_hist_pe"] or x["has_analyst_est"])
         ],
         key=lambda x: x["scores"]["total"] + _trend_bonus(x),
         reverse=True,
@@ -710,7 +709,7 @@ def format_value_screen_markdown(result: dict[str, Any]) -> str:
         f"# 台股主流順勢價值與 GARP 選股報告｜{meta['market_date']}",
         (
             f"> 財報基準：{meta['financial_period']}｜月營收：{meta['revenue_ym']}｜"
-            f"4年常態本益比覆蓋 {meta.get('hist_pe_covered_count', 0)} 檔｜"
+            f"3年常態本益比覆蓋 {meta.get('hist_pe_covered_count', 0)} 檔｜"
             f"法人CY/NY預估覆蓋 {meta.get('analyst_est_covered_count', 0)} 檔｜"
             f"順勢主流低估精選 {meta['undervalued_count']} 檔"
             f"（已自動攔截 {meta.get('filtered_falling_knives_count', 0)} 檔破年線落刀股與 {meta.get('filtered_peak_cycle_count', 0)} 檔景氣高峰股）"
@@ -724,7 +723,7 @@ def format_value_screen_markdown(result: dict[str, Any]) -> str:
             lines.append("_今日無符合條件標的_\n")
             return
         lines.append(
-            "| 代號 | 名稱 | 產業 | 市值(億) | 現價 | 綜合內在價 | 安全邊際 | 前瞻PE / 4年常態PE | 法人估今/明年EPS | 前瞻PEG | 趨勢狀態 | 總分(Q/V) |"
+            "| 代號 | 名稱 | 產業 | 市值(億) | 現價 | 綜合內在價 | 安全邊際 | 前瞻PE / 3年常態PE | 法人估今/明年EPS | 前瞻PEG | 趨勢狀態 | 總分(Q/V) |"
         )
         lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | :---: | :---: | ---: | :---: | ---: |")
         for x in rows:

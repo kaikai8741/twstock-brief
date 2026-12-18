@@ -114,14 +114,15 @@ def _fetch_bwibbu_hist_quarter(anchor_dt: datetime) -> tuple[str, dict[str, tupl
     return "", {}
 
 
-def fetch_historical_pe_band(years: int = 4, force_refresh: bool = False) -> dict[str, dict[str, Any]]:
-    """Compute per-stock 4-year historical normal P/E, P/B bands, and 6-month price anchor."""
+def fetch_historical_pe_band(years: int = 3, force_refresh: bool = False) -> dict[str, dict[str, Any]]:
+    """Compute per-stock 3-year historical normal P/E, P/B bands, and 6-month price anchor."""
+    cache_key = f"{HIST_PE_CACHE_KEY}_{years}y"
     if not force_refresh:
-        cached = read_cache(HIST_PE_CACHE_KEY, ttl_seconds=86400 * 7)
+        cached = read_cache(cache_key, ttl_seconds=86400 * 7)
         if cached and isinstance(cached, dict):
             return cached
 
-    stale = read_stale_cache(HIST_PE_CACHE_KEY) or {}
+    stale = read_stale_cache(cache_key) or {}
     now = datetime.now(TAIPEI_TZ).replace(tzinfo=None)
     anchor_dates: list[datetime] = []
     for yr in range(now.year - years, now.year + 1):
@@ -188,7 +189,7 @@ def fetch_historical_pe_band(years: int = 4, force_refresh: bool = False) -> dic
         }
 
     if band:
-        write_cache(HIST_PE_CACHE_KEY, band)
+        write_cache(cache_key, band)
         return band
     return stale if isinstance(stale, dict) else {}
 
@@ -414,7 +415,7 @@ def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800
         "margins": fetch_profit_margins,
         "balance": fetch_balance_sheets,
         "institutional": fetch_institutional_stocks,
-        "hist_pe_band": lambda: fetch_historical_pe_band(years=4, force_refresh=False),
+        "hist_pe_band": lambda: fetch_historical_pe_band(years=3, force_refresh=False),
     }
 
     results: dict[str, Any] = {}
