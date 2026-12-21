@@ -127,7 +127,9 @@ function applyUsModeOrder(mode) {
 
 function renderUsMeta(meta) {
   $("usTradingDateLabel").textContent = `美東交易日 ${meta.trading_date} · ${meta.mode_label}`;
-  $("usFreshnessLabel").textContent = `更新 ${meta.fetched_at_ny} (${meta.from_cache ? "快取" : "即時"})`;
+  const twTime = meta.fetched_at_tw ? meta.fetched_at_tw.slice(5, 16) : (meta.fetched_at_ny || "");
+  const cacheSuffix = (!window.STATIC_MODE && meta.from_cache) ? " (快取)" : "";
+  $("usFreshnessLabel").textContent = `更新 ${twTime} 台北${cacheSuffix}`;
   const errs = Object.keys(meta.source_errors || {});
   const notice = $("usErrorNotice");
   if (errs.length) {

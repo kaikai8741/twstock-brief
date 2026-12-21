@@ -8,9 +8,9 @@ from typing import Any
 from app.fetchers.http_client import post_json
 
 
-def _fmt_signed(val: float, unit: str = "") -> str:
+def _fmt_signed(val: float, unit: str = "", decimals: int = 2) -> str:
     sign = "+" if val > 0 else ""
-    return f"{sign}{val:,.2f}{unit}"
+    return f"{sign}{val:,.{decimals}f}{unit}"
 
 
 def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket") -> dict[str, Any]:
@@ -27,6 +27,10 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
     bottom_sectors = sectors.get("bottom", [])
     global_m = briefing.get("global_market", {})
     indicators = {x["short"]: x for x in global_m.get("indicators", [])}
+    tx_night = global_m.get("tx_night") or next(
+        (x for x in global_m.get("indicators", []) if x.get("symbol") == "TX-NIGHT"),
+        None,
+    )
     adr = global_m.get("tsm_adr_analysis") or {}
     watchlist = briefing.get("watchlist", [])
     news_all = briefing.get("news", {}).get("all_news", [])
@@ -38,9 +42,10 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
         sox_pct = indicators.get("SOX", {}).get("change_pct", 0.0)
         tsm_pct = indicators.get("TSM ADR", {}).get("change_pct", 0.0)
         ixic_pct = indicators.get("NASDAQ", {}).get("change_pct", 0.0)
-        if sox_pct >= 0.8 or tsm_pct >= 1.0:
+        tx_pct = tx_night.get("change_pct", 0.0) if tx_night else 0.0
+        if sox_pct >= 0.8 or tsm_pct >= 1.0 or tx_pct >= 0.6:
             score += 2
-        elif sox_pct <= -0.8 or tsm_pct <= -1.0:
+        elif sox_pct <= -0.8 or tsm_pct <= -1.0 or tx_pct <= -0.6:
             score -= 2
         if ixic_pct > 0.3:
             score += 1
@@ -79,6 +84,10 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
     fx = indicators.get("USD/TWD")
 
     global_parts = []
+    if tx_night and tx_night.get("price", 0) > 0:
+        global_parts.append(
+            f"台指期夜盤收 {tx_night['price']:,.0f} 點（{_fmt_signed(tx_night['change'], ' 點', 0)} / {_fmt_signed(tx_night['change_pct'], '%')}）"
+        )
     if sox:
         global_parts.append(f"費半 {_fmt_signed(sox['change_pct'], '%')}")
     if ixic:
@@ -117,7 +126,7 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
     }
 
     global_bullet = {
-        "topic": "美股與匯率風向",
+        "topic": "夜盤與美股風向" if tx_night else "美股與匯率風向",
         "text": "；".join(global_parts) + "。" if global_parts else "國際盤報價更新中。",
     }
 
@@ -176,15 +185,21 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
         watchlist_bullet = {"topic": "自選股雷達", "text": "尚未設定自選股，可於下方快速新增追蹤清單。"}
 
     if mode == "premarket":
-        headline = (
-            f"盤前定調【{sentiment}】：費半 {_fmt_signed(sox['change_pct'], '%')}、"
-            f"台積電 ADR {_fmt_signed(tsm['change_pct'], '%')}，觀察開盤量能與權值表態"
-            if sox and tsm
-            else f"盤前早報【{sentiment}】：聚焦美股科技股動向、前日法人籌碼與最新重訊"
-        )
+        if tx_night and sox and tsm:
+            headline = (
+                f"盤前定調【{sentiment}】：台指期夜盤 {_fmt_signed(tx_night['change'], ' 點', 0)}（{_fmt_signed(tx_night['change_pct'], '%')}）、"
+                f"費半 {_fmt_signed(sox['change_pct'], '%')}、台積電 ADR {_fmt_signed(tsm['change_pct'], '%')}"
+            )
+        elif sox and tsm:
+            headline = (
+                f"盤前定調【{sentiment}】：費半 {_fmt_signed(sox['change_pct'], '%')}、"
+                f"台積電 ADR {_fmt_signed(tsm['change_pct'], '%')}，觀察開盤量能與權值表態"
+            )
+        else:
+            headline = f"盤前早報【{sentiment}】：聚焦台指期夜盤、美股科技股動向與最新重訊"
         bullets = [global_bullet, market_bullet, chips_bullet, watchlist_bullet, sector_bullet]
         checklist = [
-            "確認台積電 ADR 溢價幅度與開盤前 5 分鐘權值股買盤力道。",
+            "確認台指期夜盤跳空幅度、台積電 ADR 溢價與開盤前 5 分鐘權值股買盤力道。",
             "追蹤前日「土洋同買」與投信買超標的的早盤延續性。",
             f"瀏覽下方 {len(mops)} 則最新重訊與自選股相關新聞，避開突發利空跳空風險。",
         ]

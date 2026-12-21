@@ -535,6 +535,35 @@ class TestChipMoneyFlowScreener(unittest.TestCase):
         )
         self.assertEqual([r["code"] for r in ranked["foreign_buy_top"]], ["2330"])
 
+    def test_taifex_tx_night_html_parser_and_premarket_summary(self):
+        from app.fetchers.global_market import parse_taifex_tx_night_html
+        from app.services.ai_summary import build_rule_based_summary
+
+        sample_html = """
+        <table>
+          <tr><td>TX</td><td>202701/202702</td><td>10</td><td>12</td><td>8</td><td>11</td><td>▲1</td><td>▲10%</td></tr>
+          <tr><td>TX</td><td>202701</td><td>38670</td><td>39766</td><td>38651</td><td>39571</td><td>▲842</td><td>▲2.17%</td></tr>
+        </table>
+        """
+        parsed = parse_taifex_tx_night_html(sample_html, "2026-12-21")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["short"], "TX 202701")
+        self.assertEqual(parsed["price"], 39571.0)
+        self.assertEqual(parsed["change"], 842.0)
+        self.assertEqual(parsed["change_pct"], 2.17)
+
+        down_html = "<table><tr><td>TX</td><td>202701</td><td>39000</td><td>39100</td><td>38500</td><td>38600</td><td>▼250</td><td>▼0.64%</td></tr></table>"
+        parsed_dn = parse_taifex_tx_night_html(down_html, "2026-12-21")
+        self.assertEqual(parsed_dn["change"], -250.0)
+        self.assertEqual(parsed_dn["change_pct"], -0.64)
+
+        b = _sample_briefing()
+        b["global_market"]["tx_night"] = parsed
+        b["global_market"]["indicators"] = [parsed] + b["global_market"]["indicators"]
+        summary = build_rule_based_summary(b, mode="premarket")
+        self.assertIn("台指期夜盤", summary["headline"])
+        self.assertIn("+842", summary["headline"])
+
 
 if __name__ == "__main__":
     unittest.main()

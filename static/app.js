@@ -139,9 +139,19 @@ function applyModeOrder(mode) {
 
 /* ---------- Section Renderers ---------- */
 function renderMeta(meta) {
-  $("tradingDateLabel").textContent = `交易日 ${meta.trading_date} · ${meta.mode_label}`;
-  const cacheTag = meta.from_cache ? "快取" : "即時更新";
-  $("freshnessLabel").textContent = `更新 ${meta.fetched_at.slice(11, 16)} (${cacheTag})`;
+  const fetched = meta.fetched_at || "";
+  const reportDate = fetched.length >= 10 ? fetched.slice(0, 10) : (meta.trading_date || "");
+  const updatedMdHm = fetched.length >= 16 ? fetched.slice(5, 16) : fetched;
+  const cacheSuffix = (!window.STATIC_MODE && meta.from_cache) ? " (快取)" : "";
+
+  if (meta.mode === "premarket") {
+    $("tradingDateLabel").textContent = `${reportDate} · ${meta.mode_label}`;
+    $("freshnessLabel").textContent =
+      `更新 ${updatedMdHm}${cacheSuffix}｜前盤 ${meta.trading_date || "--"}`;
+  } else {
+    $("tradingDateLabel").textContent = `交易日 ${meta.trading_date} · ${meta.mode_label}`;
+    $("freshnessLabel").textContent = `更新 ${updatedMdHm}${cacheSuffix}`;
+  }
 
   const errEntries = Object.entries(meta.source_errors || {});
   const notice = $("errorNotice");
@@ -193,16 +203,23 @@ function renderGlobalMarket(globalMarket) {
 
   $("globalGrid").innerHTML = indicators
     .map((g) => {
-      const decimals = g.category === "fx" ? 3 : 2;
+      const isFut = g.category === "futures";
+      const decimals = isFut ? 0 : g.category === "fx" ? 3 : 2;
       const cls = g.category === "sentiment" ? "flat" : clsSign(g.change_pct);
+      const pctText = isFut
+        ? `${fmtIntSigned(g.change)} (${fmtSigned(g.change_pct, 2, "%")})`
+        : fmtSigned(g.change_pct, 2, "%");
+      const tip = isFut && g.open
+        ? `${g.session_date || ""} 台指期夜盤｜開 ${fmtNum(g.open, 0)} / 高 ${fmtNum(g.high, 0)} / 低 ${fmtNum(g.low, 0)}`
+        : (g.updated_at ? `更新 ${g.updated_at}` : "");
       return `
-        <div class="ticker-tile">
+        <div class="ticker-tile${isFut ? " ticker-tile-featured" : ""}"${tip ? ` title="${escapeHtml(tip)}"` : ""}>
           <div class="ticker-name">
             <span>${escapeHtml(g.label)}</span>
             <span class="mono">${escapeHtml(g.short)}</span>
           </div>
           <div class="ticker-price">${fmtNum(g.price, decimals)}</div>
-          <div class="ticker-pct ${cls}">${fmtSigned(g.change_pct, 2, "%")}</div>
+          <div class="ticker-pct ${cls}">${pctText}</div>
         </div>
       `;
     })

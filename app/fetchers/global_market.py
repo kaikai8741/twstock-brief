@@ -1,15 +1,20 @@
-"""Global & US market indicators (SOX, Nasdaq, S&P500, Dow, TSM ADR, NVDA, USD/TWD, VIX)."""
+"""Global & US market indicators + TAIFEX TX Night Session (台指期夜盤)."""
 from __future__ import annotations
 
+import re
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from app.fetchers.http_client import fetch_json
+from app.fetchers.http_client import USER_AGENT, _build_ssl_context, fetch_json, parse_float
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+TAIFEX_DAILY_REPORT_URL = "https://www.taifex.com.tw/cht/3/futDailyMarketReport"
+TAIFEX_OPENAPI_FUT_URL = "https://openapi.taifex.com.tw/v1/DailyMarketReportFut"
 
 GLOBAL_TICKERS = [
     {"symbol": "^SOX", "label": "費城半導體", "short": "SOX", "category": "index", "unit": ""},
@@ -22,6 +27,132 @@ GLOBAL_TICKERS = [
     {"symbol": "TWD=X", "label": "美元 / 台幣", "short": "USD/TWD", "category": "fx", "unit": "TWD"},
     {"symbol": "^VIX", "label": "VIX 恐慌指數", "short": "VIX", "category": "sentiment", "unit": ""},
 ]
+
+
+def _parse_taifex_signed(raw: str) -> float:
+    s = str(raw or "").strip()
+    sign = -1.0 if ("▼" in s or "-" in s) else 1.0
+    cleaned = re.sub(r"[^0-9.]", "", s)
+    return sign * float(cleaned) if cleaned else 0.0
+
+
+def parse_taifex_tx_night_html(html: str, session_date: str) -> dict[str, Any] | None:
+    """Parse front-month TX after-hours (盤後夜盤) row from TAIFEX futDailyMarketReport HTML."""
+    for m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        cells = [
+            re.sub(r"<[^>]+>|\s+", " ", c).strip()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", m.group(1), re.S)
+        ]
+        if len(cells) < 8:
+            continue
+        contract = cells[0].strip()
+        month = cells[1].strip()
+        # Front-month TX single contract has 6-digit YYYYMM (excludes spreads like 202701/202702)
+        if contract != "TX" or not (len(month) == 6 and month.isdigit()):
+            continue
+        last_px = parse_float(cells[5], 0.0)
+        if last_px <= 0:
+            continue
+        open_px = parse_float(cells[2], last_px)
+        high_px = parse_float(cells[3], last_px)
+        low_px = parse_float(cells[4], last_px)
+        chg = _parse_taifex_signed(cells[6])
+        chg_pct = _parse_taifex_signed(cells[7])
+        return {
+            "symbol": "TX-NIGHT",
+            "label": "台指期夜盤",
+            "short": f"TX {month}",
+            "category": "futures",
+            "unit": "點",
+            "price": round(last_px, 0),
+            "open": round(open_px, 0),
+            "high": round(high_px, 0),
+            "low": round(low_px, 0),
+            "change": round(chg, 0),
+            "change_pct": round(chg_pct, 2),
+            "session_date": session_date,
+            "updated_at": f"{session_date[5:]} 夜盤",
+            "sparkline": [],
+        }
+    return None
+
+
+def fetch_tx_night_session(now_dt: datetime | None = None) -> dict[str, Any] | None:
+    """Fetch the latest official TAIFEX TX night-session (盤後) close.
+
+    Note: TAIFEX assigns an after-hours session (15:00 ~ next day 05:00) to the NEXT trading date
+    (e.g., Friday night belongs to Monday). Probing descending from today+4 to today-3 always
+    captures the freshest completed night session on weekdays, Saturdays, and holidays.
+    """
+    base_dt = (now_dt or datetime.now(TAIPEI_TZ)).replace(tzinfo=None)
+    for off in (4, 3, 2, 1, 0, -1, -2, -3):
+        dt = base_dt + timedelta(days=off)
+        # Skip weekend target dates since TAIFEX trading dates are weekdays
+        if dt.weekday() >= 5:
+            continue
+        qdate = dt.strftime("%Y/%m/%d")
+        iso_date = dt.strftime("%Y-%m-%d")
+        try:
+            body = urllib.parse.urlencode(
+                {
+                    "queryType": "2",
+                    "marketCode": "1",
+                    "commodity_id": "TX",
+                    "queryDate": qdate,
+                    "MarketCode": "1",
+                    "commodity_idt": "TX",
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                TAIFEX_DAILY_REPORT_URL,
+                data=body,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10.0, context=_build_ssl_context()) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            parsed = parse_taifex_tx_night_html(html, iso_date)
+            if parsed:
+                return parsed
+        except Exception:
+            continue
+
+    # Secondary fallback: TAIFEX OpenAPI DailyMarketReportFut (may lag 1 session on weekday mornings)
+    try:
+        rows = fetch_json(TAIFEX_OPENAPI_FUT_URL, timeout=10.0)
+        for row in rows:
+            if row.get("Contract") != "TX" or row.get("TradingSession") != "盤後":
+                continue
+            month = str(row.get("ContractMonth(Week)") or "").strip()
+            if not (len(month) == 6 and month.isdigit()):
+                continue
+            last_px = parse_float(row.get("Last"), 0.0)
+            if last_px <= 0:
+                continue
+            raw_d = str(row.get("Date") or "").strip()
+            iso_date = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}" if len(raw_d) == 8 else base_dt.strftime("%Y-%m-%d")
+            return {
+                "symbol": "TX-NIGHT",
+                "label": "台指期夜盤",
+                "short": f"TX {month}",
+                "category": "futures",
+                "unit": "點",
+                "price": round(last_px, 0),
+                "open": round(parse_float(row.get("Open"), last_px), 0),
+                "high": round(parse_float(row.get("High"), last_px), 0),
+                "low": round(parse_float(row.get("Low"), last_px), 0),
+                "change": round(_parse_taifex_signed(str(row.get("Change") or "0")), 0),
+                "change_pct": round(_parse_taifex_signed(str(row.get("%") or "0")), 2),
+                "session_date": iso_date,
+                "updated_at": f"{iso_date[5:]} 夜盤",
+                "sparkline": [],
+            }
+    except Exception:
+        pass
+    return None
 
 
 def _fetch_single_yahoo(spec: dict[str, str]) -> dict[str, Any]:
@@ -75,20 +206,29 @@ def _fetch_single_yahoo(spec: dict[str, str]) -> dict[str, Any]:
 
 
 def fetch_global_indicators(tsmc_tw_price: float | None = None) -> dict[str, Any]:
-    """Fetch all global indicators concurrently and compute TSM ADR premium vs 2330."""
+    """Fetch TX night session + all global indicators concurrently and compute TSM ADR premium."""
     items_map: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
+    tx_night: dict[str, Any] | None = None
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         futures = {pool.submit(_fetch_single_yahoo, spec): spec for spec in GLOBAL_TICKERS}
+        tx_fut = pool.submit(fetch_tx_night_session)
         for fut in as_completed(futures):
             spec = futures[fut]
             try:
                 items_map[spec["symbol"]] = fut.result()
             except Exception as exc:
                 errors.append(f"{spec['short']}: {exc}")
+        try:
+            tx_night = tx_fut.result()
+        except Exception as exc:
+            errors.append(f"TX-NIGHT: {exc}")
 
-    ordered = [items_map[s["symbol"]] for s in GLOBAL_TICKERS if s["symbol"] in items_map]
+    ordered: list[dict[str, Any]] = []
+    if tx_night:
+        ordered.append(tx_night)
+    ordered.extend(items_map[s["symbol"]] for s in GLOBAL_TICKERS if s["symbol"] in items_map)
 
     # Compute TSM ADR implied TWD price & premium (1 ADR = 5 ordinary 2330 shares)
     adr_premium: dict[str, Any] | None = None
@@ -110,6 +250,7 @@ def fetch_global_indicators(tsmc_tw_price: float | None = None) -> dict[str, Any
 
     return {
         "indicators": ordered,
+        "tx_night": tx_night,
         "tsm_adr_analysis": adr_premium,
         "errors": errors,
     }

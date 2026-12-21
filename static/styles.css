@@ -680,6 +680,11 @@ html, body {
   border-color: var(--line-strong);
 }
 
+.ticker-tile-featured {
+  border-color: var(--accent-navy);
+  background: var(--accent-navy-soft);
+}
+
 .ticker-name {
   font-size: 11.5px;
   color: var(--ink-muted);
