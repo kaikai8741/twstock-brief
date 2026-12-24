@@ -18,6 +18,7 @@ from app.services.chip_screener import format_chip_screen_markdown, run_chip_mon
 from app.services.formatter import format_html_report, format_markdown_report
 from app.services.notifier import dispatch_notifications
 from app.services.scheduler import scheduler
+from app.services.theme_screener import format_theme_screen_markdown, run_theme_rotation_screen
 from app.services.us_briefing import (
     build_us_daily_briefing,
     format_us_html_report,
@@ -129,6 +130,28 @@ async def export_chip_markdown(
     res = await asyncio.to_thread(run_chip_moneyflow_screen, force_refresh=refresh)
     md = format_chip_screen_markdown(res)
     filename = f"twstock_chips_{res['meta']['latest_date']}.md"
+    if save:
+        save_report_file(filename, md)
+    return PlainTextResponse(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@app.get("/api/theme-screen")
+async def get_theme_screen(refresh: bool = Query(False)) -> dict[str, Any]:
+    return await asyncio.to_thread(run_theme_rotation_screen, force_refresh=refresh)
+
+
+@app.get("/api/export/theme-markdown")
+async def export_theme_markdown(
+    refresh: bool = Query(False),
+    save: bool = Query(False),
+) -> PlainTextResponse:
+    res = await asyncio.to_thread(run_theme_rotation_screen, force_refresh=refresh)
+    md = format_theme_screen_markdown(res)
+    filename = f"twstock_themes_{res['meta'].get('chip_date', 'latest')}.md"
     if save:
         save_report_file(filename, md)
     return PlainTextResponse(

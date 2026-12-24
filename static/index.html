@@ -58,6 +58,10 @@
           <span>價值投資選股</span>
           <span id="navBadgeValue" class="subnav-count" style="display:none;"></span>
         </button>
+        <button class="subnav-btn" data-view="themes" role="tab" aria-selected="false">
+          <span>強勢族群順勢</span>
+          <span id="navBadgeThemes" class="subnav-count" style="display:none;"></span>
+        </button>
         <button class="subnav-btn" data-view="chips" role="tab" aria-selected="false">
           <span>籌碼與資金流向</span>
           <span id="navBadgeChips" class="subnav-count" style="display:none;"></span>
@@ -299,7 +303,78 @@
       </section>
     </div>
 
-    <!-- ================= TAB 3: 籌碼與資金流向 ================= -->
+    <!-- ================= TAB 3: 強勢族群順勢 ================= -->
+    <div id="view-themes" class="view-pane" role="tabpanel">
+      <div id="themeKpiStrip" class="page-kpi-grid"></div>
+
+      <section id="sec-theme-leaders" class="section-card" aria-label="強勢族群領頭羊順勢名單">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">強勢族群領頭羊・順勢交易雷達</h2>
+            <span id="themeLeadersMetaSub" class="section-sub">僅從前 3 大強勢族群挑股，結合多頭排列、法人買超與防追高乖離控管（9 年回測 +1002%）</span>
+          </div>
+          <div class="tab-bar" id="themeLeaderTabs" role="tablist">
+            <button class="tab-btn active" data-tab="trend_leaders">強勢族群領頭羊</button>
+            <button class="tab-btn" data-tab="breakout_leaders">20日放量突破買點</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table data-table-spacious">
+            <thead>
+              <tr>
+                <th>代號 / 名稱</th>
+                <th>所屬族群</th>
+                <th class="num">現價</th>
+                <th class="num">20D報酬(超額)</th>
+                <th class="num">距月線乖離</th>
+                <th class="num">20D均成交</th>
+                <th class="num">5日外投(張)</th>
+                <th>順勢訊號</th>
+                <th class="num">防守(-10%) / 移停(-18%)</th>
+                <th class="num local-only">追蹤</th>
+              </tr>
+            </thead>
+            <tbody id="themeLeadersBody">
+              <tr><td colspan="10" class="empty-state">正在掃描 17 大主流族群相對強弱與領頭羊…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="sec-theme-radar" class="section-card" aria-label="17大主流族群強弱雷達榜">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">17 大主流族群強弱排行（對比加權指數超額報酬 RS）</h2>
+            <span id="themeRadarMetaSub" class="section-sub">以族群中位數報酬＋站上月／季線廣度＋法人買超共識排序，避免單一飆股失真</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table data-table-spacious">
+            <thead>
+              <tr>
+                <th class="num">排名</th>
+                <th>主流族群 / 涵蓋題材</th>
+                <th>強弱狀態</th>
+                <th class="num">20D中位</th>
+                <th class="num">超額大盤20D</th>
+                <th class="num">超額大盤60D</th>
+                <th class="num">&gt;MA20 廣度</th>
+                <th class="num">&gt;MA60 廣度</th>
+                <th class="num">法人買超比</th>
+                <th>領漲代表股</th>
+              </tr>
+            </thead>
+            <tbody id="themeRadarBody">
+              <tr><td colspan="10" class="empty-state">正在計算 17 大主流族群強弱排行…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= TAB 4: 籌碼與資金流向 ================= -->
     <div id="view-chips" class="view-pane" role="tabpanel">
       <!-- 1. Today's Market Institutional Summary -->
       <section id="sec-chips-summary" class="section-card" aria-label="今日三大法人與融資融券">

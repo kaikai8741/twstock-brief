@@ -564,6 +564,111 @@ class TestChipMoneyFlowScreener(unittest.TestCase):
         self.assertIn("台指期夜盤", summary["headline"])
         self.assertIn("+842", summary["headline"])
 
+    def test_theme_stock_evaluation_and_overextension_guard(self):
+        from app.services.theme_screener import evaluate_theme_stock
+
+        # Build a clean 65-day uptrend ending with a 20D breakout on 1.5x volume
+        closes = [100.0 + i * 0.45 for i in range(64)] + [133.5]
+        vols = [2_000_000.0] * 64 + [3_400_000.0]
+        res = evaluate_theme_stock(
+            code="2049",
+            theme="機器人自動化",
+            series={"closes": closes, "vols": vols},
+            idx_ret20=1.0,
+            idx_ret60=-5.0,
+            quote={"name": "上銀", "change_pct": 3.5},
+            inst_5d_lots=2500,
+            inst_1d_lots=800,
+        )
+        self.assertIsNotNone(res)
+        self.assertTrue(res["aligned"])
+        self.assertTrue(res["is_breakout"])
+        self.assertEqual(res["action_tag"], "🔥 放量突破買點")
+        self.assertAlmostEqual(res["risk_plan"]["stop_loss"], round(133.5 * 0.90, 2))
+        self.assertAlmostEqual(res["risk_plan"]["trail_stop"], round(133.5 * 0.82, 2))
+
+        # Overextended vertical spike (>18% above MA20) must be flagged not to chase
+        spike_closes = [100.0] * 60 + [105.0, 112.0, 120.0, 130.0, 142.0]
+        spike = evaluate_theme_stock(
+            code="4576",
+            theme="機器人自動化",
+            series={"closes": spike_closes, "vols": vols},
+            idx_ret20=1.0,
+            idx_ret60=-5.0,
+            quote={"name": "大銀微系統", "change_pct": 9.2},
+            inst_5d_lots=500,
+            inst_1d_lots=100,
+        )
+        self.assertIsNotNone(spike)
+        self.assertGreater(spike["bias_ma20"], 18.0)
+        self.assertEqual(spike["action_tag"], "⚠️ 乖離過大等回測")
+
+    def test_us_garp_trend_anti_knife_and_cyclical_guard(self):
+        from app.services.us_value_screener import evaluate_us_stock_value
+
+        # High-quality US compounder trading at 30x Fwd PE above MA200 -> should score strongly (not killed by old 22x cap)
+        comp = evaluate_us_stock_value(
+            "AVGO",
+            {
+                "name": "Broadcom", "sector": "半導體", "price": 300.0, "change_pct": 1.2,
+                "market_cap_b": 1400.0, "pe": 38.0, "forward_pe": 28.0, "pb": 12.0,
+                "eps_ttm": 7.9, "eps_forward": 10.7, "bvps": 25.0, "dividend_yield": 1.1,
+            },
+            {
+                "roe_pct": 42.0, "gross_margin_pct": 65.0, "op_margin_pct": 35.0,
+                "revenue_growth_pct": 24.0, "earnings_growth_pct": 28.0,
+                "fcf_per_share": 8.5, "fcf_b": 38.0, "fcf_margin_pct": 30.0, "target_mean_price": 340.0,
+            },
+            {
+                "ma50": 285.0, "ma200": 250.0, "ma200_diff_pct": 20.0, "above_ma200": True,
+                "golden_cross": True, "ret_6m_pct": 22.0, "rs_6m_vs_spy": 14.0, "risk_adj_mom": 1.1,
+            },
+        )
+        self.assertIsNotNone(comp)
+        self.assertFalse(comp["is_cyclical_trap"])
+        self.assertTrue(comp["trend"]["above_ma200"])
+        self.assertLess(comp["forward_peg"], 1.5)
+        self.assertGreater(comp["scores"]["total"], 70.0)
+
+        # Cyclical memory ticker MU must be flagged as cyclical trap
+        mu = evaluate_us_stock_value(
+            "MU",
+            {
+                "name": "Micron", "sector": "半導體", "price": 200.0, "change_pct": 0.5,
+                "market_cap_b": 220.0, "pe": 8.0, "forward_pe": 5.0, "pb": 3.0,
+                "eps_ttm": 25.0, "eps_forward": 40.0, "bvps": 66.0, "dividend_yield": 0.4,
+            },
+            {
+                "roe_pct": 45.0, "op_margin_pct": 35.0, "revenue_growth_pct": 180.0,
+                "fcf_per_share": 10.0, "fcf_b": 11.0,
+            },
+            {"above_ma200": True, "ma200_diff_pct": 10.0, "ret_6m_pct": 5.0, "risk_adj_mom": 0.2},
+        )
+        self.assertIsNotNone(mu)
+        self.assertTrue(mu["is_cyclical_trap"])
+
+        # Falling knife below MA200 must carry quarantine trend label
+        knife = evaluate_us_stock_value(
+            "ADBE",
+            {
+                "name": "Adobe", "sector": "科技", "price": 210.0, "change_pct": -1.5,
+                "market_cap_b": 90.0, "pe": 12.0, "forward_pe": 9.0, "pb": 6.0,
+                "eps_ttm": 17.5, "eps_forward": 23.0, "bvps": 35.0, "dividend_yield": 0.0,
+            },
+            {"roe_pct": 55.0, "op_margin_pct": 36.0, "revenue_growth_pct": 10.0, "fcf_per_share": 18.0},
+            {"above_ma200": False, "ma200_diff_pct": -22.0, "ret_6m_pct": -18.0, "risk_adj_mom": -0.8},
+        )
+        self.assertIsNotNone(knife)
+        self.assertFalse(knife["trend"]["above_ma200"])
+        self.assertIn("跌破年線", knife["trend"]["label"])
+
+    def test_theme_screen_route_registered(self):
+        from app.main import app as fastapi_app
+
+        paths = {route.path for route in fastapi_app.routes}
+        self.assertIn("/api/theme-screen", paths)
+        self.assertIn("/api/export/theme-markdown", paths)
+
 
 if __name__ == "__main__":
     unittest.main()

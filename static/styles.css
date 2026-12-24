@@ -1493,10 +1493,39 @@ body.static-mode .local-only {
   }
 }
 
+.theme-row-strong td {
+  background: var(--up-soft);
+}
+
+.theme-movers-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  min-width: 220px;
+}
+
+.theme-mover-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-hairline);
+  white-space: nowrap;
+}
+
 @media (max-width: 680px) {
   .masthead-inner, .page-shell, .subnav {
     padding-left: 14px;
     padding-right: 14px;
+  }
+  .section-title-group {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
   }
   .masthead-controls {
     width: 100%;

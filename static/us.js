@@ -8,7 +8,7 @@ const usState = {
   briefing: null,
   valueScreen: null,
   activeMoverTab: "mega_tech",
-  activeValueTab: "buffett_picks",
+  activeValueTab: "garp_trend_picks",
   activeNewsTab: "all",
   newsQuery: "",
   watchlistCodes: new Set(),
@@ -289,11 +289,17 @@ function renderUsValueTable() {
   const tbody = $("usValueTableBody");
   if (!data) return;
   const meta = data.meta || {};
-  $("usValueMetaSub").textContent = `掃描 ${meta.universe_scanned || 0} 檔標普藍籌 → 排雷通過 ${meta.passed_quality_filter || 0} 檔 → 低估精選 ${meta.undervalued_count || 0} 檔（MoS ≥ ${meta.min_mos_pct || 10}%）`;
+  const actionCnt = meta.actionable_count ?? meta.undervalued_count ?? 0;
+  const aboveCnt = meta.above_ma200_count ?? 0;
+  const passCnt = meta.passed_quality_filter || 0;
+  const abovePct = passCnt > 0 ? Math.round((aboveCnt / passCnt) * 100) : 0;
+
+  $("usValueMetaSub").textContent =
+    `掃描 ${meta.universe_scanned || 0} 檔標普／那指藍籌 → 品質排雷通過 ${passCnt} 檔 → 站上年線多頭精選 ${actionCnt} 檔（跌破年線自動隔離至觀察名單防接刀）`;
 
   const valBadge = $("usNavBadgeValue");
-  if (valBadge && meta.undervalued_count > 0) {
-    valBadge.textContent = meta.undervalued_count;
+  if (valBadge && actionCnt > 0) {
+    valBadge.textContent = actionCnt;
     valBadge.style.display = "inline-flex";
   }
 
@@ -301,41 +307,48 @@ function renderUsValueTable() {
   if (kpiStrip) {
     kpiStrip.innerHTML = `
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">具安全邊際標的</div>
-        <div class="kpi-pill-value up">${meta.undervalued_count || 0} 檔</div>
-        <div class="kpi-pill-sub">安全邊際 MoS ≥ ${meta.min_mos_pct || 10}%</div>
+        <div class="kpi-pill-label">站上年線多頭精選</div>
+        <div class="kpi-pill-value up">${actionCnt} 檔</div>
+        <div class="kpi-pill-sub">GARP 趨勢 ${(data.garp_trend_picks || []).length} 檔｜FCF 複利 ${(data.fcf_compounders || []).length} 檔</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">掃描標普藍籌股池</div>
+        <div class="kpi-pill-label">標普／那指藍籌股池</div>
         <div class="kpi-pill-value">${meta.universe_scanned || 0} 檔</div>
-        <div class="kpi-pill-sub">涵蓋美股 11 大 GICS 產業</div>
+        <div class="kpi-pill-sub">品質排雷通過 ${passCnt} 檔（涵蓋 11 大產業）</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">通過品質排雷</div>
-        <div class="kpi-pill-value">${meta.passed_quality_filter || 0} 檔</div>
-        <div class="kpi-pill-sub">ROE / 自由現金流 / 營益率檢核</div>
+        <div class="kpi-pill-label">成分股站上年線比例</div>
+        <div class="kpi-pill-value ${abovePct >= 50 ? "up" : "down"}">${abovePct}%</div>
+        <div class="kpi-pill-sub">${aboveCnt}/${passCnt} 檔站上 MA200｜SPY ${meta.spy_above_ma200 ? "多頭" : "年線下"}</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">更新基準時間</div>
-        <div class="kpi-pill-value" style="font-size:17px;">${escapeHtml((meta.fetched_at || "--").slice(0, 16))}</div>
-        <div class="kpi-pill-sub">FCF × 前瞻 PE 四重估值</div>
+        <div class="kpi-pill-label">10Y 零未來函數回測</div>
+        <div class="kpi-pill-value up" style="font-size:17px;">+687.5% vs SPY +278%</div>
+        <div class="kpi-pill-sub">更新 ${(meta.fetched_at || "--").slice(0, 16)}（台北時間）</div>
       </div>
     `;
   }
 
   const rows = data[usState.activeValueTab] || [];
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="12" class="empty-state">此分類目前無符合條件標的</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">此分類目前無符合條件標的</td></tr>`;
     return;
   }
   tbody.innerHTML = rows
     .map((x) => {
       const v = x.valuations || {};
       const s = x.scores || {};
+      const tr = x.trend || {};
       const watched = usState.watchlistCodes.has(x.symbol);
       const rg = x.revenue_growth_pct !== null && x.revenue_growth_pct !== undefined ? fmtSigned(x.revenue_growth_pct, 1, "%") : "--";
       const fcfy = x.fcf_yield_pct ? fmtNum(x.fcf_yield_pct, 1) + "%" : "--";
-      const tooltip = `PE估 $${fmtNum(v.v_pe, 1)} / FCF估 ${v.v_fcf ? "$" + fmtNum(v.v_fcf, 1) : "--"} / 資產估 ${v.v_asset ? "$" + fmtNum(v.v_asset, 1) : "--"} / 華爾街錨 ${v.v_anchor ? "$" + fmtNum(v.v_anchor, 1) : "--"}`;
+      const oy = x.owner_yield_pct !== null && x.owner_yield_pct !== undefined ? fmtNum(x.owner_yield_pct, 1) + "%" : "--";
+      const r6 = tr.ret_6m_pct !== null && tr.ret_6m_pct !== undefined ? fmtSigned(tr.ret_6m_pct, 1, "%") : "--";
+      const m2 = tr.ma200_diff_pct !== null && tr.ma200_diff_pct !== undefined ? fmtSigned(tr.ma200_diff_pct, 1, "%") : "--";
+      const peg = x.forward_peg ? fmtNum(x.forward_peg, 2) : "--";
+      const pegCls = x.forward_peg && x.forward_peg <= 1.5 ? "up" : (x.forward_peg > 2.6 ? "down" : "flat");
+      const trBadgeCls = tr.above_ma200 ? "badge-watch" : "badge-sell";
+      const scoreTip = `品質 ${fmtNum(s.quality, 0)}/40 · 成長 ${fmtNum(s.growth, 0)}/25 · 估值 ${fmtNum(s.valuation, 0)}/20 · 動能 ${fmtNum(s.momentum, 0)}/15｜模型參考價 $${fmtNum(v.intrinsic_value, 1)}`;
       return `
         <tr>
           <td>
@@ -345,15 +358,21 @@ function renderUsValueTable() {
             </div>
           </td>
           <td><span class="section-sub">${escapeHtml(x.sector)}</span></td>
-          <td class="num">$${fmtNum(x.price, 2)}</td>
-          <td class="num" style="font-weight:700;" title="${escapeHtml(tooltip)}">$${fmtNum(v.intrinsic_value, 2)}</td>
-          <td class="num ${v.margin_of_safety_pct >= 10 ? "up" : "flat"}" style="font-weight:700;">${fmtNum(v.margin_of_safety_pct, 1)}%</td>
-          <td class="num">${fmtNum(x.pe, 1)} / ${fmtNum(x.forward_pe, 1)}</td>
-          <td class="num">${fmtNum(x.dividend_yield, 2)}%</td>
+          <td class="num" style="font-weight:600;">$${fmtNum(x.price, 2)}</td>
+          <td class="num">
+            <span>${fmtNum(x.forward_pe, 1)}</span> / <strong class="${pegCls}">${peg}</strong>
+          </td>
           <td class="num">${fmtNum(x.roe_pct, 1)}%</td>
-          <td class="num ${clsSign(x.revenue_growth_pct || 0)}">${rg}</td>
-          <td class="num">${fcfy}</td>
-          <td class="num"><strong>${fmtNum(s.total, 1)}</strong> <span class="section-sub">(${fmtNum(s.quality, 0)}/${fmtNum(s.valuation, 0)})</span></td>
+          <td class="num ${clsSign(x.revenue_growth_pct || 0)}" style="font-weight:600;">${rg}</td>
+          <td class="num" title="FCF 殖利率 ${fcfy}｜總股東報酬潛力(FCF殖利率 + 0.7×營收成長) ${oy}">
+            <span>${fcfy}</span> / <strong>${oy}</strong>
+          </td>
+          <td class="num" title="年線 MA200: $${tr.ma200 ? fmtNum(tr.ma200, 1) : "--"}">
+            <span class="${clsSign(tr.ret_6m_pct || 0)}" style="font-weight:600;">${r6}</span>
+            <span class="section-sub">(${m2})</span>
+          </td>
+          <td><span class="badge ${trBadgeCls}">${escapeHtml(tr.label || "--")}</span></td>
+          <td class="num" title="${escapeHtml(scoreTip)}"><strong>${fmtNum(s.total, 1)}</strong></td>
           <td class="num local-only">
             <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-us-add="${escapeHtml(x.symbol)}" data-us-name="${escapeHtml(x.name)}" ${watched ? "disabled" : ""}>
               ${watched ? "已追蹤" : "+ 追蹤"}

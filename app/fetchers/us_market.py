@@ -52,7 +52,7 @@ US_SECTOR_ETFS = [
 
 MEGA_TECH_SYMBOLS = ["NVDA", "AAPL", "MSFT", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "TSM", "AMD"]
 
-# Curated 84-stock premier S&P 500 / blue-chip universe across all 11 GICS sectors
+# Curated 116-stock premier S&P 500 / NASDAQ-100 blue-chip universe across all 11 GICS sectors
 US_UNIVERSE: list[dict[str, str]] = [
     # Tech & Semis
     {"symbol": "AAPL", "sector": "科技"}, {"symbol": "MSFT", "sector": "科技"},
@@ -65,6 +65,11 @@ US_UNIVERSE: list[dict[str, str]] = [
     {"symbol": "ADBE", "sector": "科技"}, {"symbol": "CSCO", "sector": "科技"},
     {"symbol": "ACN", "sector": "科技"}, {"symbol": "IBM", "sector": "科技"},
     {"symbol": "INTU", "sector": "科技"}, {"symbol": "ANET", "sector": "科技"},
+    {"symbol": "NOW", "sector": "科技"}, {"symbol": "SNPS", "sector": "科技"},
+    {"symbol": "CDNS", "sector": "科技"}, {"symbol": "PANW", "sector": "科技"},
+    {"symbol": "CRWD", "sector": "科技"}, {"symbol": "FTNT", "sector": "科技"},
+    {"symbol": "APH", "sector": "科技"}, {"symbol": "UBER", "sector": "科技"},
+    {"symbol": "PLTR", "sector": "科技"}, {"symbol": "INTC", "sector": "半導體"},
     # Communications
     {"symbol": "GOOGL", "sector": "通訊服務"}, {"symbol": "META", "sector": "通訊服務"},
     {"symbol": "NFLX", "sector": "通訊服務"}, {"symbol": "DIS", "sector": "通訊服務"},
@@ -76,6 +81,7 @@ US_UNIVERSE: list[dict[str, str]] = [
     {"symbol": "MCD", "sector": "非必需消費"}, {"symbol": "SBUX", "sector": "非必需消費"},
     {"symbol": "NKE", "sector": "非必需消費"}, {"symbol": "BKNG", "sector": "非必需消費"},
     {"symbol": "TJX", "sector": "非必需消費"}, {"symbol": "GM", "sector": "非必需消費"},
+    {"symbol": "MELI", "sector": "非必需消費"}, {"symbol": "CMG", "sector": "非必需消費"},
     # Consumer Staples
     {"symbol": "WMT", "sector": "必需消費"}, {"symbol": "COST", "sector": "必需消費"},
     {"symbol": "PG", "sector": "必需消費"}, {"symbol": "KO", "sector": "必需消費"},
@@ -89,6 +95,9 @@ US_UNIVERSE: list[dict[str, str]] = [
     {"symbol": "DHR", "sector": "醫療保健"}, {"symbol": "AMGN", "sector": "醫療保健"},
     {"symbol": "GILD", "sector": "醫療保健"}, {"symbol": "BMY", "sector": "醫療保健"},
     {"symbol": "CVS", "sector": "醫療保健"}, {"symbol": "CI", "sector": "醫療保健"},
+    {"symbol": "ISRG", "sector": "醫療保健"}, {"symbol": "VRTX", "sector": "醫療保健"},
+    {"symbol": "REGN", "sector": "醫療保健"}, {"symbol": "SYK", "sector": "醫療保健"},
+    {"symbol": "BSX", "sector": "醫療保健"},
     # Financials
     {"symbol": "BRK-B", "sector": "金融"}, {"symbol": "JPM", "sector": "金融"},
     {"symbol": "BAC", "sector": "金融"}, {"symbol": "WFC", "sector": "金融"},
@@ -96,17 +105,22 @@ US_UNIVERSE: list[dict[str, str]] = [
     {"symbol": "V", "sector": "金融"}, {"symbol": "MA", "sector": "金融"},
     {"symbol": "AXP", "sector": "金融"}, {"symbol": "CB", "sector": "金融"},
     {"symbol": "PGR", "sector": "金融"}, {"symbol": "BLK", "sector": "金融"},
+    {"symbol": "SPGI", "sector": "金融"}, {"symbol": "MCO", "sector": "金融"},
+    {"symbol": "ICE", "sector": "金融"}, {"symbol": "KKR", "sector": "金融"},
     # Industrials
     {"symbol": "CAT", "sector": "工業"}, {"symbol": "DE", "sector": "工業"},
     {"symbol": "UNP", "sector": "工業"}, {"symbol": "HON", "sector": "工業"},
     {"symbol": "GE", "sector": "工業"}, {"symbol": "LMT", "sector": "工業"},
     {"symbol": "RTX", "sector": "工業"}, {"symbol": "UPS", "sector": "工業"},
-    {"symbol": "ETN", "sector": "工業"},
+    {"symbol": "ETN", "sector": "工業"}, {"symbol": "PH", "sector": "工業"},
+    {"symbol": "TT", "sector": "工業"}, {"symbol": "PWR", "sector": "工業"},
+    {"symbol": "GEV", "sector": "工業"},
     # Energy & Materials & Utilities
     {"symbol": "XOM", "sector": "能源"}, {"symbol": "CVX", "sector": "能源"},
     {"symbol": "COP", "sector": "能源"}, {"symbol": "SLB", "sector": "能源"},
-    {"symbol": "LIN", "sector": "原物料"}, {"symbol": "NEE", "sector": "公用事業"},
-    {"symbol": "DUK", "sector": "公用事業"},
+    {"symbol": "EOG", "sector": "能源"}, {"symbol": "LIN", "sector": "原物料"},
+    {"symbol": "NEE", "sector": "公用事業"}, {"symbol": "DUK", "sector": "公用事業"},
+    {"symbol": "CEG", "sector": "公用事業"}, {"symbol": "VST", "sector": "公用事業"},
 ]
 
 US_SECTOR_MAP = {x["symbol"]: x["sector"] for x in US_UNIVERSE}
@@ -322,9 +336,15 @@ def fetch_yahoo_fundamentals_batch(symbols: list[str]) -> dict[str, dict[str, An
         fin_currency = str(fd.get("financialCurrency") or "USD").upper()
         fcf = _raw(fd, "freeCashflow")
         ocf = _raw(fd, "operatingCashflow")
+        total_rev = _raw(fd, "totalRevenue")
         fcf_per_share = (
             round(fcf / shares, 2)
             if (fin_currency == "USD" and fcf is not None and shares > 0)
+            else None
+        )
+        fcf_margin_pct = (
+            round(fcf / total_rev * 100.0, 1)
+            if (fcf is not None and total_rev and total_rev > 0)
             else None
         )
 
@@ -349,8 +369,10 @@ def fetch_yahoo_fundamentals_batch(symbols: list[str]) -> dict[str, dict[str, An
             "earnings_growth_pct": round(earn_g * 100.0, 1) if earn_g is not None else None,
             "debt_to_equity": round(dte, 1) if dte is not None else None,
             "current_ratio": round(cr, 2) if cr is not None else None,
-            "fcf_b": round(fcf / 1e9, 2) if fcf is not None else None,
-            "ocf_b": round(ocf / 1e9, 2) if ocf is not None else None,
+            "fcf_b": round(fcf / 1e9, 2) if (fin_currency == "USD" and fcf is not None) else None,
+            "ocf_b": round(ocf / 1e9, 2) if (fin_currency == "USD" and ocf is not None) else None,
+            "revenue_b": round(total_rev / 1e9, 2) if (fin_currency == "USD" and total_rev) else None,
+            "fcf_margin_pct": fcf_margin_pct,
             "fcf_per_share": fcf_per_share,
             "target_mean_price": round(target, 2) if target is not None else None,
             "shares_m": round(shares / 1e6, 1) if shares > 0 else 0.0,
@@ -364,6 +386,74 @@ def fetch_yahoo_fundamentals_batch(symbols: list[str]) -> dict[str, dict[str, An
                 out[sym] = info
             except Exception:
                 pass
+    return out
+
+
+def fetch_yahoo_trend_batch(symbols: list[str]) -> dict[str, dict[str, Any]]:
+    """Fetch 1-year daily closes concurrently to compute MA50/MA200, 6M/12M-1M momentum, and RS vs SPY."""
+    import math
+    import statistics
+
+    unique = list(dict.fromkeys(["SPY"] + [s.strip().upper() for s in symbols if s.strip()]))
+    raw_closes: dict[str, list[float]] = {}
+
+    def _get(sym: str) -> tuple[str, list[float]]:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=1y"
+        data = fetch_json(url, timeout=8.0)
+        res = (data.get("chart", {}).get("result") or [{}])[0]
+        q = (res.get("indicators", {}).get("quote") or [{}])[0]
+        adj = (res.get("indicators", {}).get("adjclose") or [{}])[0].get("adjclose")
+        src = adj if (adj and sum(1 for x in adj if x is not None) > 120) else (q.get("close") or [])
+        closes = [float(x) for x in src if x is not None and float(x) > 0]
+        return sym, closes
+
+    with ThreadPoolExecutor(max_workers=14) as pool:
+        for fut in as_completed([pool.submit(_get, s) for s in unique]):
+            try:
+                sym, arr = fut.result()
+                if len(arr) >= 65:
+                    raw_closes[sym] = arr
+            except Exception:
+                pass
+
+    spy_arr = raw_closes.get("SPY") or []
+    spy_ret_6m = ((spy_arr[-1] / spy_arr[-127] - 1.0) * 100.0) if len(spy_arr) >= 127 else 0.0
+
+    out: dict[str, dict[str, Any]] = {}
+    for sym, arr in raw_closes.items():
+        cl = arr[-1]
+        n = len(arr)
+        ma50 = sum(arr[-50:]) / 50.0 if n >= 50 else cl
+        ma200 = sum(arr[-200:]) / 200.0 if n >= 200 else (sum(arr) / n)
+        ma200_diff = (cl / ma200 - 1.0) * 100.0 if ma200 > 0 else 0.0
+        ma50_diff = (cl / ma50 - 1.0) * 100.0 if ma50 > 0 else 0.0
+        ret_1m = ((cl / arr[-22] - 1.0) * 100.0) if n >= 22 else 0.0
+        ret_3m = ((cl / arr[-64] - 1.0) * 100.0) if n >= 64 else 0.0
+        ret_6m = ((cl / arr[-127] - 1.0) * 100.0) if n >= 127 else ((cl / arr[0] - 1.0) * 100.0)
+        ret_12m = ((cl / arr[0] - 1.0) * 100.0) if n >= 200 else ret_6m
+        mom_12_1 = (((1.0 + ret_12m / 100.0) / (1.0 + ret_1m / 100.0) - 1.0) * 100.0) if ret_1m > -80.0 else ret_6m
+
+        # 60-day annualized volatility for risk-adjusted momentum
+        daily_rets = [arr[k] / arr[k - 1] - 1.0 for k in range(max(1, n - 60), n) if arr[k - 1] > 0]
+        ann_vol = max(statistics.stdev(daily_rets) * math.sqrt(252.0), 0.12) if len(daily_rets) >= 20 else 0.28
+        risk_adj_mom = round((mom_12_1 / 100.0) / ann_vol, 2)
+
+        out[sym] = {
+            "ma50": round(ma50, 2),
+            "ma200": round(ma200, 2),
+            "ma50_diff_pct": round(ma50_diff, 1),
+            "ma200_diff_pct": round(ma200_diff, 1),
+            "above_ma200": cl > ma200,
+            "above_ma50": cl > ma50,
+            "golden_cross": cl > ma50 > ma200,
+            "ret_3m_pct": round(ret_3m, 1),
+            "ret_6m_pct": round(ret_6m, 1),
+            "ret_12m_pct": round(ret_12m, 1),
+            "mom_12_1_pct": round(mom_12_1, 1),
+            "rs_6m_vs_spy": round(ret_6m - spy_ret_6m, 1),
+            "ann_vol_pct": round(ann_vol * 100.0, 1),
+            "risk_adj_mom": risk_adj_mom,
+        }
     return out
 
 

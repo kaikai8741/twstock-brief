@@ -7,9 +7,11 @@ const state = {
   activeView: "overview",
   briefing: null,
   valueScreen: null,
+  themeScreen: null,
   chipScreen: null,
   activeMoverTab: "strong",
   activeValueTab: "buffett_picks",
+  activeThemeLeaderTab: "trend_leaders",
   activeChipScreenTab: "value_chip_confluence",
   activeNewsTab: "all",
   newsQuery: "",
@@ -18,7 +20,7 @@ const state = {
   selectedSuggestionName: "",
 };
 
-const VALID_VIEWS = ["overview", "value", "chips", "news"];
+const VALID_VIEWS = ["overview", "value", "themes", "chips", "news"];
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg, duration = 2600) {
@@ -1204,6 +1206,148 @@ function renderChipScreen() {
     .join("");
 }
 
+function renderThemeScreen() {
+  const data = state.themeScreen;
+  if (!data) return;
+  const meta = data.meta || {};
+  const themes = data.themes || [];
+  const topTheme = themes[0] || null;
+  const strongNames = meta.strong_themes || [];
+
+  const themeBadge = $("navBadgeThemes");
+  if (themeBadge && (meta.strong_theme_count || 0) > 0) {
+    themeBadge.textContent = meta.strong_theme_count;
+    themeBadge.style.display = "inline-flex";
+  }
+
+  const kpiStrip = $("themeKpiStrip");
+  if (kpiStrip) {
+    kpiStrip.innerHTML = `
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">第一強勢領漲族群</div>
+        <div class="kpi-pill-value up" style="font-size:20px;">${topTheme ? escapeHtml(topTheme.theme) : "--"}</div>
+        <div class="kpi-pill-sub">${topTheme ? `20D ${fmtSigned(topTheme.ret_20d, 1, "%")}｜超額大盤 ${fmtSigned(topTheme.rs_20d, 1, "%")}` : "計算中"}</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">達標強勢族群</div>
+        <div class="kpi-pill-value up">${meta.strong_theme_count || 0} / ${meta.themes_scanned || 17}</div>
+        <div class="kpi-pill-sub">${strongNames.length ? escapeHtml(strongNames.join("、")) : "目前盤面全面整理"}</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">大盤基準位階</div>
+        <div class="kpi-pill-value ${clsSign(meta.taiex_ret_20d || 0)}" style="font-size:18px;">${meta.taiex_close ? fmtNum(meta.taiex_close, 0) : "--"}</div>
+        <div class="kpi-pill-sub">20D ${fmtSigned(meta.taiex_ret_20d, 1, "%")}｜${escapeHtml(meta.taiex_regime || "")}</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">策略風控紀律（9Y回測）</div>
+        <div class="kpi-pill-value" style="font-size:17px;">-10%停損 / -18%移停</div>
+        <div class="kpi-pill-sub">Top-3強勢族群突破 9Y +1002% vs 0050 +485%</div>
+      </div>
+    `;
+  }
+
+  const subEl = $("themeLeadersMetaSub");
+  if (subEl) {
+    subEl.textContent = `資料時間 ${meta.fetched_at || "--"}（法人籌碼 ${meta.chip_date || "--"}）｜僅從前 3 大強勢族群挑股，乖離 >18% 自動警示不追高`;
+  }
+
+  // 1. Render Leaders Table (trend_leaders or breakout_leaders)
+  const activeTab = state.activeThemeLeaderTab || "trend_leaders";
+  const rows = data[activeTab] || [];
+  const lBody = $("themeLeadersBody");
+  if (lBody) {
+    if (!rows.length) {
+      lBody.innerHTML = `<tr><td colspan="10" class="empty-state">${activeTab === "breakout_leaders" ? "今日尚無完全符合「多頭排列＋20D放量突破＋乖離≤18%＋法人買超」的新買點（可切至「強勢族群領頭羊」追蹤觀察）" : "目前無符合條件標的"}</td></tr>`;
+    } else {
+      lBody.innerHTML = rows
+        .map((r) => {
+          const watched = state.watchlistCodes.has(r.code);
+          const rp = r.risk_plan || {};
+          const tagCls = r.action_tier <= 2 ? "badge-watch" : (r.action_tier === 5 ? "badge-sell" : "badge-tag");
+          const biasCls = r.bias_ma20 > 18 ? "down" : (r.bias_ma20 > 0 ? "up" : "flat");
+          return `
+            <tr>
+              <td>
+                <div class="stock-cell">
+                  <span class="stock-code">${escapeHtml(r.code)}</span>
+                  <span class="stock-name">${escapeHtml(r.name)}</span>
+                </div>
+              </td>
+              <td><span class="badge badge-tag">${escapeHtml(r.theme)}</span></td>
+              <td class="num ${clsSign(r.change_pct)}" style="font-weight:600;">${fmtNum(r.price, 1)}</td>
+              <td class="num">
+                <span class="${clsSign(r.ret_20d)}" style="font-weight:700;">${fmtSigned(r.ret_20d, 1, "%")}</span>
+                <span class="section-sub">(${fmtSigned(r.rs_20d, 1, "%")})</span>
+              </td>
+              <td class="num ${biasCls}">${fmtSigned(r.bias_ma20, 1, "%")}</td>
+              <td class="num">${fmtNum(r.avg_val_yi, 1)}億</td>
+              <td class="num ${clsSign(r.inst_5d_lots)}" style="font-weight:600;">${fmtIntSigned(r.inst_5d_lots)}</td>
+              <td><span class="badge ${tagCls}">${escapeHtml(r.action_tag)}</span></td>
+              <td class="num" title="初始停損(-10%): ${fmtNum(rp.stop_loss, 1)} / 獲利+20%保本觸發: ${fmtNum(rp.breakeven_trigger, 1)} / 高點-18%移動停利: ${fmtNum(rp.trail_stop, 1)}">
+                <span class="mono">${fmtNum(rp.stop_loss, 1)}</span> / <span class="mono">${fmtNum(rp.trail_stop, 1)}</span>
+              </td>
+              <td class="num local-only">
+                <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
+                  ${watched ? "已追蹤" : "+ 追蹤"}
+                </button>
+              </td>
+            </tr>`;
+        })
+        .join("");
+    }
+  }
+
+  // 2. Render 17-Theme Radar Table
+  const rBody = $("themeRadarBody");
+  if (rBody) {
+    if (!themes.length) {
+      rBody.innerHTML = `<tr><td colspan="10" class="empty-state">尚無族群強弱資料</td></tr>`;
+    } else {
+      rBody.innerHTML = themes
+        .map((t) => {
+          const rowCls = t.is_strong ? "theme-row-strong" : "";
+          const badgeCls = t.is_strong ? "badge-watch" : (t.rs_20d > 0 ? "badge-tag" : "");
+          const moversHtml = (t.top_movers || [])
+            .map((m) => `<span class="theme-mover-chip">${escapeHtml(m.code)} ${escapeHtml(m.name)} <strong class="${clsSign(m.ret_20d)}">${fmtSigned(m.ret_20d, 0, "%")}</strong></span>`)
+            .join(" ");
+          return `
+            <tr class="${rowCls}">
+              <td class="num" style="font-weight:700;">#${t.rank}</td>
+              <td>
+                <div class="stock-cell" style="flex-direction:column;align-items:flex-start;gap:2px;">
+                  <span style="font-weight:700;">${escapeHtml(t.theme)} <span class="section-sub">(${t.stock_count}檔)</span></span>
+                  <span class="section-sub" style="font-size:11.5px;">${escapeHtml(t.description || "")}</span>
+                </div>
+              </td>
+              <td><span class="badge ${badgeCls}">${escapeHtml(t.status_label)}</span></td>
+              <td class="num ${clsSign(t.ret_20d)}" style="font-weight:700;">${fmtSigned(t.ret_20d, 1, "%")}</td>
+              <td class="num ${clsSign(t.rs_20d)}" style="font-weight:700;">${fmtSigned(t.rs_20d, 1, "%")}</td>
+              <td class="num ${clsSign(t.rs_60d)}">${fmtSigned(t.rs_60d, 1, "%")}</td>
+              <td class="num ${t.breadth_ma20_pct >= 60 ? "up" : ""}">${fmtNum(t.breadth_ma20_pct, 0)}%</td>
+              <td class="num ${t.breadth_ma60_pct >= 50 ? "up" : ""}">${fmtNum(t.breadth_ma60_pct, 0)}%</td>
+              <td class="num ${t.inst_breadth_5d_pct >= 55 ? "up" : ""}">${fmtNum(t.inst_breadth_5d_pct, 0)}%</td>
+              <td class="theme-movers-cell">${moversHtml || "--"}</td>
+            </tr>`;
+        })
+        .join("");
+    }
+  }
+}
+
+async function loadThemeScreen(refresh = false) {
+  try {
+    const url = window.STATIC_MODE ? "./data/tw_themes.json" : `/api/theme-screen?refresh=${refresh ? "true" : "false"}`;
+    const res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.themeScreen = await res.json();
+    renderThemeScreen();
+  } catch (err) {
+    if ($("themeLeadersMetaSub")) {
+      $("themeLeadersMetaSub").textContent = `強勢族群資料載入失敗：${err.message}`;
+    }
+  }
+}
+
 async function loadChipScreen(refresh = false) {
   try {
     const url = window.STATIC_MODE ? "./data/tw_chips.json" : `/api/chip-screen?refresh=${refresh ? "true" : "false"}`;
@@ -1231,7 +1375,7 @@ document.addEventListener("DOMContentLoaded", () => {
     showToast(`已切換為${label}`);
   });
 
-  // Restore active tab from URL hash (#value, #chips, #news, #overview)
+  // Restore active tab from URL hash (#value, #themes, #chips, #news, #overview)
   const initialHash = window.location.hash.replace(/^#/, "");
   if (VALID_VIEWS.includes(initialHash)) {
     switchPrimaryView(initialHash, { updateHash: false, scrollTop: false });
@@ -1246,6 +1390,14 @@ document.addEventListener("DOMContentLoaded", () => {
     state.activeValueTab = btn.dataset.tab;
     renderValueScreenTable();
   });
+  $("themeLeaderTabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("themeLeaderTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeThemeLeaderTab = btn.dataset.tab;
+    renderThemeScreen();
+  });
   $("chipScreenTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
@@ -1256,5 +1408,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   loadBriefing({ mode: "auto", refresh: false });
   loadValueScreen(false);
+  loadThemeScreen(false);
   loadChipScreen(false);
 });

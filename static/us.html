@@ -210,17 +210,16 @@
     <div id="us-view-value" class="view-pane" role="tabpanel">
       <div id="usValueKpiStrip" class="page-kpi-grid"></div>
 
-      <section id="us-sec-value" class="section-card" aria-label="美股價值投資選股雷達">
+      <section id="us-sec-value" class="section-card" aria-label="美股品質成長 GARP 與 FCF 複利選股雷達">
         <div class="section-header">
           <div class="section-title-group">
-            <h2 class="section-title">美股價值投資選股雷達（FCF 自由現金流 × 四重估值）</h2>
-            <span id="usValueMetaSub" class="section-sub">正在掃描標普藍籌與科技龍頭基本面…</span>
+            <h2 class="section-title">美股品質成長 GARP ＆ FCF 複利選股（10Y 回測打贏 SPY/QQQ）</h2>
+            <span id="usValueMetaSub" class="section-sub">正在掃描 116 檔標普／那指龍頭基本面、Forward PEG 與年線趨勢…</span>
           </div>
           <div class="tab-bar" id="usValueTabs" role="tablist">
-            <button class="tab-btn active" data-tab="buffett_picks">巴菲特品質價值</button>
-            <button class="tab-btn" data-tab="defensive_picks">葛拉漢低估值高息</button>
-            <button class="tab-btn" data-tab="garp_picks">GARP 成長價值</button>
-            <button class="tab-btn" data-tab="moat_watchlist">寬護城河等回檔</button>
+            <button class="tab-btn active" data-tab="garp_trend_picks">US GARP 品質成長趨勢</button>
+            <button class="tab-btn" data-tab="fcf_compounders">FCF 複利王者(巴菲特2.0)</button>
+            <button class="tab-btn" data-tab="moat_watchlist">寬護城河觀察名單</button>
           </div>
         </div>
 
@@ -231,19 +230,18 @@
                 <th>代號 / 公司</th>
                 <th>產業</th>
                 <th class="num">現價(USD)</th>
-                <th class="num">綜合內在價</th>
-                <th class="num">安全邊際</th>
-                <th class="num">PE / FwdPE</th>
-                <th class="num">殖利率</th>
+                <th class="num">Fwd PE / PEG</th>
                 <th class="num">ROE</th>
                 <th class="num">營收成長</th>
-                <th class="num">FCF殖利率</th>
-                <th class="num">總分(Q/V)</th>
+                <th class="num">FCF殖利率 / 總潛力</th>
+                <th class="num">6M報酬 / 距年線</th>
+                <th>趨勢狀態</th>
+                <th class="num">綜合總分</th>
                 <th class="num local-only">追蹤</th>
               </tr>
             </thead>
             <tbody id="usValueTableBody">
-              <tr><td colspan="12" class="empty-state">正在計算標普藍籌四重估值與安全邊際…</td></tr>
+              <tr><td colspan="11" class="empty-state">正在計算標普／那指藍籌品質成長、FCF 複利與年線趨勢…</td></tr>
             </tbody>
           </table>
         </div>
