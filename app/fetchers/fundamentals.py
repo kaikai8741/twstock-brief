@@ -9,6 +9,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.fetchers.http_client import fetch_json, parse_float, roc_to_iso
+from app.fetchers.tpex import (
+    fetch_tpex_balance_sheets,
+    fetch_tpex_income_and_margins,
+    fetch_tpex_monthly_revenue,
+    fetch_tpex_pe_hist_quarter,
+    fetch_tpex_peratio,
+    fetch_tpex_stocks,
+)
 from app.fetchers.twse import (
     _fetch_twse_rwd_with_date_fallback,
     fetch_institutional_stocks,
@@ -27,9 +35,9 @@ TWSE_MARGINS_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap17_L"
 TWSE_BALANCE_CI_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci"
 TWSE_BALANCE_FH_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_fh"
 
-FUNDAMENTAL_CACHE_KEY = "twse_fundamentals_bundle_v2"
-HIST_PE_CACHE_KEY = "twse_historical_pe_band_4y_v2"
-ANALYST_EST_CACHE_KEY = "tw_yahoo_analyst_estimates_v2"
+FUNDAMENTAL_CACHE_KEY = "tw_all_fundamentals_bundle_v3"
+HIST_PE_CACHE_KEY = "tw_all_historical_pe_band_v3"
+ANALYST_EST_CACHE_KEY = "tw_all_yahoo_analyst_estimates_v3"
 
 
 def fetch_bwibbu() -> dict[str, dict[str, Any]]:
@@ -148,6 +156,16 @@ def fetch_historical_pe_band(years: int = 3, force_refresh: bool = False) -> dic
                         pe_series.setdefault(code, []).append(pe)
                     if 0 < pb <= 30.0:
                         pb_series.setdefault(code, []).append(pb)
+        # Polite 2-worker fetch for TPEx historical quarterly P/E & P/B (each quarter cached 30 days)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs_o = [pool.submit(fetch_tpex_pe_hist_quarter, dt) for dt in anchor_dates]
+            for fut in as_completed(futs_o):
+                _ds_o, day_map_o = fut.result()
+                for code, (pe, pb, _p) in day_map_o.items():
+                    if 0 < pe <= 120.0:
+                        pe_series.setdefault(code, []).append(pe)
+                    if 0 < pb <= 30.0:
+                        pb_series.setdefault(code, []).append(pb)
     except Exception:
         if stale:
             return stale
@@ -198,8 +216,9 @@ def fetch_tw_analyst_estimates(
     codes: list[str],
     force_refresh: bool = False,
     cache_ttl: int = 21600,
+    market_map: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Fetch institutional CY/NY EPS estimates, market cap, and MA50/MA200/52W trend via Yahoo v7 batch."""
+    """Fetch institutional CY/NY EPS estimates, market cap, and MA50/MA200/52W trend via Yahoo v7 batch (TWSE .TW + TPEx .TWO)."""
     if not force_refresh:
         cached = read_cache(ANALYST_EST_CACHE_KEY, ttl_seconds=cache_ttl)
         if cached and isinstance(cached, dict):
@@ -212,6 +231,7 @@ def fetch_tw_analyst_estimates(
 
     from app.fetchers.us_market import _yf_session
 
+    mkt = market_map or {}
     out: dict[str, dict[str, Any]] = {}
     batch_size = 45
     chunks = [unique_codes[i : i + batch_size] for i in range(0, len(unique_codes), batch_size)]
@@ -225,15 +245,19 @@ def fetch_tw_analyst_estimates(
         return round(float(v), 1) if isinstance(v, (int, float)) else None
 
     def _fetch_chunk(chunk: list[str]) -> dict[str, dict[str, Any]]:
-        sym_str = urllib.parse.quote(",".join(f"{c}.TW" for c in chunk), safe=",.")
+        yf_syms = [f"{c}.TWO" if mkt.get(c) == "TPEX" else f"{c}.TW" for c in chunk]
+        sym_str = urllib.parse.quote(",".join(yf_syms), safe=",.")
         url_tpl = f"https://query1.finance.yahoo.com/v7/finance/quote?symbols={sym_str}&crumb={{crumb}}"
         data = _yf_session.get_json(url_tpl, timeout=12.0)
         chunk_out: dict[str, dict[str, Any]] = {}
         for row in data.get("quoteResponse", {}).get("result", []) or []:
             sym = str(row.get("symbol", "")).upper()
-            if not sym.endswith(".TW"):
+            if sym.endswith(".TWO"):
+                code = sym[:-4]
+            elif sym.endswith(".TW"):
+                code = sym[:-3]
+            else:
                 continue
-            code = sym[:-3]
             mcap = float(row.get("marketCap") or 0.0)
             chunk_out[code] = {
                 "eps_cy": round(float(row.get("epsCurrentYear") or 0.0), 2),
@@ -379,9 +403,9 @@ def _select_mainstream_estimate_codes(
     bwibbu: dict[str, dict[str, Any]],
     income: dict[str, dict[str, Any]],
     balance: dict[str, dict[str, Any]],
-    limit: int = 270,
+    limit: int = 360,
 ) -> list[str]:
-    """Select top liquid & large/mid-cap TWSE stocks for Yahoo Finance analyst EPS enrichment."""
+    """Select top liquid & large/mid-cap TWSE + TPEx stocks for Yahoo Finance analyst EPS enrichment."""
     scored: list[tuple[float, str]] = []
     for code, quote in stocks.items():
         if not (len(code) == 4 and code.isdigit() and not code.startswith("00")):
@@ -398,8 +422,46 @@ def _select_mainstream_estimate_codes(
     return [code for _, code in scored[:limit]]
 
 
+def _fetch_tpex_fundamentals_seq() -> dict[str, Any]:
+    """Fetch TPEx OTC fundamentals sequentially to respect TPEx connection rate limits."""
+    tpex_stocks: dict[str, Any] = {}
+    tpex_pe: dict[str, Any] = {}
+    tpex_inc: dict[str, Any] = {}
+    tpex_mrg: dict[str, Any] = {}
+    tpex_bal: dict[str, Any] = {}
+    tpex_rev: dict[str, Any] = {}
+    try:
+        tpex_stocks = fetch_tpex_stocks()
+    except Exception:
+        pass
+    try:
+        tpex_pe = fetch_tpex_peratio()
+    except Exception:
+        pass
+    try:
+        tpex_inc, tpex_mrg = fetch_tpex_income_and_margins()
+    except Exception:
+        pass
+    try:
+        tpex_bal = fetch_tpex_balance_sheets()
+    except Exception:
+        pass
+    try:
+        tpex_rev = fetch_tpex_monthly_revenue()
+    except Exception:
+        pass
+    return {
+        "stocks": tpex_stocks,
+        "bwibbu": tpex_pe,
+        "income": tpex_inc,
+        "margins": tpex_mrg,
+        "balance": tpex_bal,
+        "revenue": tpex_rev,
+    }
+
+
 def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800) -> dict[str, Any]:
-    """Fetch all TWSE valuation, historical PE band, analyst EPS, institutional, and financial datasets."""
+    """Fetch unified TWSE + TPEx valuation, historical PE band, analyst EPS, institutional, and financial datasets."""
     if not force_refresh:
         cached = read_cache(FUNDAMENTAL_CACHE_KEY, ttl_seconds=cache_ttl)
         if cached and "hist_pe_band" in cached and "analyst_estimates" in cached:
@@ -416,12 +478,13 @@ def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800
         "balance": fetch_balance_sheets,
         "institutional": fetch_institutional_stocks,
         "hist_pe_band": lambda: fetch_historical_pe_band(years=3, force_refresh=False),
+        "tpex_bundle": _fetch_tpex_fundamentals_seq,
     }
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=9) as pool:
         future_map = {pool.submit(fn): name for name, fn in tasks.items()}
         for fut in as_completed(future_map):
             name = future_map[fut]
@@ -431,17 +494,28 @@ def fetch_fundamentals_bundle(force_refresh: bool = False, cache_ttl: int = 1800
                 errors[name] = str(exc)
                 results[name] = stale.get(name, {})
 
-    # Enrich mainstream / active stocks with institutional CY & NY EPS estimates
+    # Merge TPEx OTC datasets into unified dicts (TWSE takes precedence on any code overlap)
+    tpex_bundle = results.pop("tpex_bundle", {}) or {}
+    for ds_key in ("stocks", "bwibbu", "revenue", "income", "margins", "balance"):
+        merged: dict[str, Any] = {}
+        merged.update(tpex_bundle.get(ds_key) or {})
+        merged.update(results.get(ds_key) or {})
+        results[ds_key] = merged
+
+    # Enrich mainstream / active TWSE + TPEx stocks with institutional CY & NY EPS estimates
     try:
+        stocks_all = results.get("stocks") or {}
         target_codes = _select_mainstream_estimate_codes(
-            results.get("stocks") or {},
+            stocks_all,
             results.get("bwibbu") or {},
             results.get("income") or {},
             results.get("balance") or {},
         )
+        market_map = {c: str(q.get("market") or "TWSE") for c, q in stocks_all.items()}
         results["analyst_estimates"] = fetch_tw_analyst_estimates(
             target_codes,
             force_refresh=force_refresh,
+            market_map=market_map,
         )
     except Exception as exc:
         errors["analyst_estimates"] = str(exc)

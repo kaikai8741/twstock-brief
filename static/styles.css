@@ -1517,6 +1517,84 @@ body.static-mode .local-only {
   white-space: nowrap;
 }
 
+.mkt-pill-otc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent-navy);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-strong);
+  margin-left: 2px;
+  vertical-align: middle;
+}
+
+.mkt-pill-noshort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--down);
+  background: var(--down-soft);
+  border: 1px solid currentColor;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+
+.data-table td.dt-trigger-cell {
+  white-space: normal;
+  font-size: 12.5px;
+  line-height: 1.45;
+  min-width: 215px;
+  max-width: 285px;
+  word-break: break-word;
+}
+
+.data-table td.dt-strat-cell {
+  white-space: normal;
+  min-width: 155px;
+  max-width: 200px;
+  line-height: 1.4;
+}
+
+.dt-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.dt-dir-long {
+  color: var(--up);
+  background: var(--up-soft);
+  border: 1px solid var(--up);
+}
+
+.dt-dir-short {
+  color: var(--down);
+  background: var(--down-soft);
+  border: 1px solid var(--down);
+}
+
+.dt-dir-dual {
+  color: var(--accent-navy);
+  background: var(--bg-subtle);
+  border: 1px solid var(--accent-navy);
+}
+
 @media (max-width: 680px) {
   .masthead-inner, .page-shell, .subnav {
     padding-left: 14px;

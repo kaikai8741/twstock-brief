@@ -669,6 +669,98 @@ class TestChipMoneyFlowScreener(unittest.TestCase):
         self.assertIn("/api/theme-screen", paths)
         self.assertIn("/api/export/theme-markdown", paths)
 
+    def test_tpex_market_tagging_across_screeners(self):
+        from app.services.chip_screener import score_stock_chips
+        from app.services.theme_screener import TPEX_THEME_CODES, _theme_yf_symbol, evaluate_theme_stock
+        from app.services.value_screener import evaluate_stock_value
+
+        self.assertIn("8299", TPEX_THEME_CODES)
+        self.assertEqual(_theme_yf_symbol("8299"), "8299.TWO")
+        self.assertEqual(_theme_yf_symbol("2330"), "2330.TW")
+
+        # Value screener preserves TPEX market field
+        val = evaluate_stock_value(
+            code="5274",
+            quote={"name": "信驊", "market": "TPEX", "close": 3500.0, "change_pct": 1.2, "volume_lots": 400, "trade_value_yi": 14.0},
+            val_row={"pe": 32.0, "pb": 12.0, "dividend_yield": 1.5},
+            rev_row={"industry": "半導體業", "rev_yoy_pct": 35.0, "rev_ytd_yoy_pct": 40.0},
+            inc_row={"year": 2026, "quarter": 3, "industry": "半導體業", "eps_cum": 85.0, "revenue_k": 5000000, "op_income_k": 2500000, "non_op_k": 100000, "net_income_k": 2200000},
+            margin_row={"gross_margin_pct": 64.0, "op_margin_pct": 48.0},
+            bal_row={"is_financial": False, "assets_k": 12000000, "liab_k": 2000000, "equity_k": 10000000, "debt_ratio_pct": 16.7, "current_ratio_pct": 420.0, "bvps": 290.0},
+            hist_row={"hist_pe_median": 42.0, "hist_pe_p25": 34.0, "hist_pe_p75": 50.0, "hist_pb_median": 14.0, "samples": 12},
+            est_row={"eps_cy": 115.0, "eps_ny": 150.0, "market_cap_yi": 1320.0, "ma50_diff_pct": 6.0, "ma200_diff_pct": 14.0, "ret_52w_pct": 30.0},
+        )
+        self.assertIsNotNone(val)
+        self.assertEqual(val["market"], "TPEX")
+
+        # Chip screener preserves TPEX market field
+        chip = score_stock_chips(
+            code="8299",
+            quote={"name": "群聯", "market": "TPEX", "close": 1600.0, "change_pct": 3.0, "volume_lots": 2000, "trade_value_yi": 32.0},
+            daily_flows=[{"f": 250, "t": 50, "d": 0, "tot": 300}] * 5,
+            margin_row={"margin_diff": -50},
+            turnover_rank=25,
+        )
+        self.assertIsNotNone(chip)
+        self.assertEqual(chip["market"], "TPEX")
+
+        # Theme screener tags TPEX market
+        closes = [100.0 + i * 0.4 for i in range(65)]
+        vols = [2_000_000.0] * 65
+        th = evaluate_theme_stock("3324", "AI散熱電源", {"closes": closes, "vols": vols}, 1.0, -2.0, {"name": "雙鴻", "market": "TPEX", "change_pct": 2.0}, 500, 100)
+        self.assertIsNotNone(th)
+        self.assertEqual(th["market"], "TPEX")
+
+    def test_daytrade_screener_rules_and_route(self):
+        from app.main import app as fastapi_app
+        from app.services.daytrade_screener import evaluate_daytrade_candidate, tw_tick_size
+
+        # Route registration
+        paths = {route.path for route in fastapi_app.routes}
+        self.assertIn("/api/daytrade-screen", paths)
+        self.assertIn("/api/export/daytrade-markdown", paths)
+
+        # Official Taiwan tick steps
+        self.assertEqual(tw_tick_size(45.0), 0.05)
+        self.assertEqual(tw_tick_size(80.0), 0.1)
+        self.assertEqual(tw_tick_size(300.0), 0.5)
+        self.assertEqual(tw_tick_size(800.0), 1.0)
+        self.assertEqual(tw_tick_size(1500.0), 5.0)
+
+        # 1. Overheated Gap-Fail Short candidate (TPEx)
+        c1 = evaluate_daytrade_candidate(
+            code="8234",
+            quote={"name": "新漢", "market": "TPEX", "close": 83.0, "change_pct": 5.0, "volume_lots": 15000, "trade_value_yi": 12.5},
+            dt_row={"market": "TPEX", "can_short_dt": True, "dt_shares": 10000000, "dt_turnover_yi": 8.2},
+            hist={"close": 83.0, "ma5": 76.0, "ma20": 70.0, "avg_val_5d_yi": 12.0, "vol_ratio": 1.6, "avg_amp_5d": 6.5, "today_amp": 7.1, "ret_1d": 5.0, "ret_5d": 12.0, "bias_ma20": 18.5},
+        )
+        self.assertIsNotNone(c1)
+        self.assertEqual(c1["market"], "TPEX")
+        self.assertEqual(c1["direction"], "SHORT")
+        self.assertEqual(c1["direction_label"], "做空")
+        self.assertEqual(c1["primary_strategy"], "S_B")
+        self.assertTrue(c1["has_verified_strategy"])
+        self.assertTrue(c1["is_gap_fail_short"])
+        self.assertTrue(c1["is_overheated_fade"])
+        self.assertFalse(c1["is_oversold_panic_long"])
+
+        # 2. Short-banned stock (can_short_dt=False) must NOT enter short buckets, gets LONG L_3 strategy
+        c2 = evaluate_daytrade_candidate(
+            code="2408",
+            quote={"name": "測試股", "market": "TWSE", "close": 80.0, "change_pct": -2.0, "volume_lots": 20000, "trade_value_yi": 16.0},
+            dt_row={"market": "TWSE", "can_short_dt": False, "dt_shares": 8000000, "dt_turnover_yi": 6.4},
+            hist={"close": 80.0, "ma5": 84.0, "ma20": 88.0, "avg_val_5d_yi": 15.0, "vol_ratio": 1.4, "avg_amp_5d": 5.2, "today_amp": 4.8, "ret_1d": -2.0, "ret_5d": -7.5, "bias_ma20": -9.1},
+        )
+        self.assertIsNotNone(c2)
+        self.assertEqual(c2["direction"], "LONG")
+        self.assertEqual(c2["direction_label"], "做多")
+        self.assertEqual(c2["primary_strategy"], "L_3")
+        self.assertTrue(c2["strategy_backtest"])
+        self.assertFalse(c2["is_gap_fail_short"])
+        self.assertFalse(c2["is_weak_orb_short"])
+        self.assertTrue(c2["is_oversold_panic_long"])
+        self.assertIn("僅限先買後賣", c2["tags"])
+
 
 if __name__ == "__main__":
     unittest.main()

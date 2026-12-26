@@ -211,6 +211,7 @@ def score_stock_chips(
     return {
         "code": code,
         "name": quote.get("name") or code,
+        "market": str(quote.get("market") or "TWSE"),
         "industry": industry,
         "price": round(price, 2),
         "change_pct": round(float(quote.get("change_pct") or 0.0), 2),

@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.fetchers.http_client import fetch_json, parse_int, roc_to_iso
+from app.fetchers.tpex import fetch_tpex_3insti_for_date, fetch_tpex_margin_all
 from app.storage import read_cache, read_stale_cache, write_cache
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
@@ -37,9 +38,24 @@ def _parse_t86_payload(data: dict[str, Any]) -> dict[str, Any]:
     return {"date": date_iso, "by_code": by_code}
 
 
+def _merge_tpex_3insti(parsed: dict[str, Any], date_yyyymmdd: str) -> dict[str, Any]:
+    """Enrich a single-day T86 dict with TPEx OTC 3-institutional flows for the same date."""
+    if not date_yyyymmdd or len(date_yyyymmdd) != 8:
+        return parsed
+    try:
+        tpex_map = fetch_tpex_3insti_for_date(date_yyyymmdd)
+        if tpex_map:
+            merged = dict(tpex_map)
+            merged.update(parsed.get("by_code") or {})
+            return {"date": parsed.get("date", ""), "by_code": merged}
+    except Exception:
+        pass
+    return parsed
+
+
 def _fetch_t86_for_date(date_yyyymmdd: str) -> dict[str, Any] | None:
-    cache_key = f"t86_day_{date_yyyymmdd}"
-    # Historical single-day T86 is immutable once published -> cache for 7 days
+    cache_key = f"t86_all_day_{date_yyyymmdd}"
+    # Historical single-day T86 + TPEx 3-insti is immutable once published -> cache for 7 days
     cached = read_cache(cache_key, ttl_seconds=86400 * 7)
     if cached and cached.get("by_code"):
         return cached
@@ -50,6 +66,7 @@ def _fetch_t86_for_date(date_yyyymmdd: str) -> dict[str, Any] | None:
         if isinstance(data, dict) and data.get("stat") == "OK" and data.get("data"):
             parsed = _parse_t86_payload(data)
             if parsed["by_code"]:
+                parsed = _merge_tpex_3insti(parsed, date_yyyymmdd)
                 write_cache(cache_key, parsed)
                 return parsed
     except Exception:
@@ -58,9 +75,8 @@ def _fetch_t86_for_date(date_yyyymmdd: str) -> dict[str, Any] | None:
 
 
 def fetch_t86_multi_day(days: int = 5, force_latest: bool = False) -> list[dict[str, Any]]:
-    """Fetch the most recent `days` trading sessions of TWSE T86, ordered newest -> oldest."""
-    # First obtain the latest available session date
-    latest_cache_key = "t86_latest_meta"
+    """Fetch the most recent `days` trading sessions of TWSE T86 + TPEx 3-insti, ordered newest -> oldest."""
+    latest_cache_key = "t86_all_latest_meta"
     latest_parsed: dict[str, Any] | None = None
     if not force_latest:
         latest_parsed = read_cache(latest_cache_key, ttl_seconds=600)
@@ -72,7 +88,8 @@ def fetch_t86_multi_day(days: int = 5, force_latest: bool = False) -> list[dict[
                 latest_parsed = _parse_t86_payload(raw)
                 if latest_parsed["date"]:
                     yyyymmdd = latest_parsed["date"].replace("-", "")
-                    write_cache(f"t86_day_{yyyymmdd}", latest_parsed)
+                    latest_parsed = _merge_tpex_3insti(latest_parsed, yyyymmdd)
+                    write_cache(f"t86_all_day_{yyyymmdd}", latest_parsed)
                     write_cache(latest_cache_key, latest_parsed)
         except Exception:
             latest_parsed = read_stale_cache(latest_cache_key)
@@ -84,7 +101,6 @@ def fetch_t86_multi_day(days: int = 5, force_latest: bool = False) -> list[dict[
         except ValueError:
             pass
 
-    # Candidate weekdays going backwards up to 14 calendar days to cover holidays
     candidates: list[str] = []
     seen_dates: set[str] = set()
     sessions: list[dict[str, Any]] = []
@@ -104,7 +120,7 @@ def fetch_t86_multi_day(days: int = 5, force_latest: bool = False) -> list[dict[
             break
 
     fetched_map: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futs = {pool.submit(_fetch_t86_for_date, ds): ds for ds in candidates}
         for fut in as_completed(futs):
             res = fut.result()
@@ -121,8 +137,8 @@ def fetch_t86_multi_day(days: int = 5, force_latest: bool = False) -> list[dict[
 
 
 def fetch_stock_margin_all(force_refresh: bool = False) -> dict[str, Any]:
-    """Fetch per-stock margin & short selling balances and daily changes (MI_MARGN ALL)."""
-    cache_key = "twse_margin_all_stocks"
+    """Fetch per-stock TWSE + TPEx margin & short selling balances and daily changes."""
+    cache_key = "tw_all_margin_stocks"
     if not force_refresh:
         cached = read_cache(cache_key, ttl_seconds=600)
         if cached:
@@ -151,6 +167,12 @@ def fetch_stock_margin_all(force_refresh: bool = False) -> dict[str, Any]:
 
     date_iso = roc_to_iso(data.get("date", ""))
     by_code: dict[str, dict[str, Any]] = {}
+    # Load TPEx margin balances first so TWSE takes precedence on any overlap
+    try:
+        by_code.update(fetch_tpex_margin_all())
+    except Exception:
+        pass
+
     tables = data.get("tables") or []
     rows = tables[1].get("data", []) if len(tables) >= 2 else []
     for row in rows:

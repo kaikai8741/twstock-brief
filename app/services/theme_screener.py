@@ -17,43 +17,66 @@ from zoneinfo import ZoneInfo
 
 from app.fetchers.chips_history import fetch_t86_multi_day
 from app.fetchers.http_client import fetch_json
+from app.fetchers.tpex import fetch_tpex_stocks
 from app.fetchers.twse import fetch_twse_all_stocks
 from app.storage import read_cache, read_stale_cache, write_cache
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
-THEME_OHLC_CACHE_KEY = "tw_theme_ohlc_6mo"
-THEME_RESULT_CACHE_KEY = "tw_theme_screen_result"
+THEME_OHLC_CACHE_KEY = "tw_all_theme_ohlc_6mo"
+THEME_RESULT_CACHE_KEY = "tw_all_theme_screen_result"
 
-# 17 Mainstream Taiwan Thematic Clusters (TWSE-listed core constituents)
+# TPEx (上櫃) tickers within our 17 thematic clusters (use .TWO on Yahoo Finance)
+TPEX_FALLBACK_NAMES: dict[str, str] = {
+    "6188": "廣明", "4510": "高鋒", "4549": "桓達",
+    "3324": "雙鴻", "6121": "新普",
+    "3081": "聯亞", "4979": "華星光", "3163": "波若威", "3363": "上詮", "4908": "前鼎",
+    "3131": "弘塑", "6187": "萬潤", "3680": "家登", "3580": "友威科",
+    "5347": "世界", "6488": "環球晶", "3264": "欣銓", "3374": "精材",
+    "5274": "信驊", "3529": "力旺", "6643": "M31", "4966": "譜瑞-KY",
+    "6274": "台燿", "5340": "建榮", "8358": "金居",
+    "8299": "群聯", "3260": "威剛", "5289": "宜鼎", "8088": "品安",
+    "4743": "合一", "4123": "晟德", "4105": "東洋",
+}
+TPEX_THEME_CODES: set[str] = set(TPEX_FALLBACK_NAMES.keys())
+
+# 17 Mainstream Taiwan Thematic Clusters (TWSE 上市 + TPEx 上櫃 core constituents)
 TW_THEME_CLUSTERS: dict[str, list[str]] = {
     "機器人自動化": [
         "2049", "1590", "4576", "4583", "1597", "4540", "2464", "2359", "8374",
         "6215", "2365", "3019", "2374", "4562", "2395", "6414", "2354", "2059", "4532",
+        "6188", "4510", "4549",
     ],
     "AI伺服器ODM": [
         "2317", "2382", "3231", "6669", "2356", "2376", "2324", "4938", "2357", "2377", "3706",
     ],
     "AI散熱電源": [
         "3017", "2421", "3653", "6230", "2308", "2301", "6409", "3003", "3013", "2420", "6412",
+        "3324", "6121",
     ],
     "光通訊CPO網通": [
         "2345", "3450", "6442", "2455", "4977", "6426", "5388", "6285", "3596", "2419", "3704", "3380",
+        "3081", "4979", "3163", "3363", "4908",
     ],
     "半導體設備CoWoS": [
         "3583", "2467", "6196", "2404", "6667", "3413", "6139", "2360", "3030", "6515",
+        "3131", "6187", "3680", "3580",
     ],
     "晶圓代工封測": [
         "2330", "2303", "3711", "2449", "6239", "6770", "2342", "8150", "6257", "2441",
+        "5347", "6488", "3264", "3374",
     ],
     "IC設計IP": [
         "2454", "3034", "2379", "3661", "3443", "6531", "3035", "6415", "2388",
         "5269", "2401", "4961", "8016", "3014", "2458", "4919",
+        "5274", "3529", "6643", "4966",
     ],
     "PCB載板CCL": [
         "3037", "8046", "3189", "2383", "6213", "2368", "2313", "4958", "3044", "6191", "2355", "8213", "3715",
+        "6274", "5340", "8358",
     ],
     "記憶體": [
         "2408", "2344", "2337", "4967", "2451", "8271", "8110", "3006",
+        "8299", "3260", "5289", "8088",
     ],
     "重電綠能電網": [
         "1519", "1513", "1514", "1503", "1504", "1609", "1605", "6806", "9958", "3708", "1618", "1612",
@@ -76,6 +99,7 @@ TW_THEME_CLUSTERS: dict[str, list[str]] = {
     ],
     "生技醫材": [
         "6446", "1795", "6472", "4746", "1760", "4142", "4119", "6541", "1707", "4137", "1789",
+        "4743", "4123", "4105",
     ],
     "電信內需消費": [
         "2412", "3045", "4904", "2912", "1216", "9910", "9904", "1476", "1477", "9914", "9921", "2207",
@@ -88,10 +112,10 @@ THEME_DESCRIPTIONS: dict[str, str] = {
     "AI散熱電源": "水冷散熱模組、風扇、均熱片與高瓦數伺服器電源",
     "光通訊CPO網通": "矽光子、高速光收發、800G 交換器與企業網通",
     "半導體設備CoWoS": "先進封裝濕製程、廠務工程與測試介面設備",
-    "晶圓代工封測": "先進製程晶圓代工與高階封測產能",
-    "IC設計IP": "ASIC、矽智財 IP、高階網通與電源管理晶片",
+    "晶圓代工封測": "先進製程晶圓代工、矽晶圓與高階封測產能",
+    "IC設計IP": "ASIC、矽智財 IP、BMC 伺服器與電源管理晶片",
     "PCB載板CCL": "AI 伺服器高層板、ABF 載板與高頻銅箔基板",
-    "記憶體": "DRAM、NAND Flash 與記憶體模組廠",
+    "記憶體": "DRAM、NAND 控制晶片與記憶體模組廠",
     "重電綠能電網": "變壓器、配電盤、電線電纜與強韌電網概念",
     "軍工航太無人機": "國防航太零件、無人機與造艦概念",
     "航運航空": "貨櫃海運、散裝航運與航空客貨運",
@@ -101,6 +125,10 @@ THEME_DESCRIPTIONS: dict[str, str] = {
     "生技醫材": "新藥研發、CDMO 委託代工與學名藥",
     "電信內需消費": "電信三雄、超商食品、成衣代工與內需防禦",
 }
+
+
+def _theme_yf_symbol(code: str) -> str:
+    return f"{code}.TWO" if code in TPEX_THEME_CODES else f"{code}.TW"
 
 
 def _fetch_single_yf_6mo(yf_symbol: str) -> tuple[str, dict[str, Any] | None]:
@@ -144,7 +172,7 @@ def _fetch_single_yf_6mo(yf_symbol: str) -> tuple[str, dict[str, Any] | None]:
 
 
 def fetch_theme_ohlc_bundle(force_refresh: bool = False, cache_ttl: int = 1800) -> dict[str, Any]:
-    """Concurrently fetch 6-month daily series for ^TWII and all theme stocks."""
+    """Concurrently fetch 6-month daily series for ^TWII and all TWSE + TPEx theme stocks."""
     if not force_refresh:
         cached = read_cache(THEME_OHLC_CACHE_KEY, ttl_seconds=cache_ttl)
         if cached and cached.get("series"):
@@ -153,7 +181,7 @@ def fetch_theme_ohlc_bundle(force_refresh: bool = False, cache_ttl: int = 1800) 
 
     stale = read_stale_cache(THEME_OHLC_CACHE_KEY) or {}
     all_codes = list(dict.fromkeys(c for codes in TW_THEME_CLUSTERS.values() for c in codes))
-    yf_syms = ["^TWII"] + [f"{c}.TW" for c in all_codes]
+    yf_syms = ["^TWII"] + [_theme_yf_symbol(c) for c in all_codes]
 
     series: dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=14) as pool:
@@ -228,9 +256,9 @@ def evaluate_theme_stock(
     is_breakout = bool(hi20 > 0 and cl >= hi20 * 0.992 and vol_ratio >= 1.20)
     near_breakout = bool(hi20 > 0 and cl >= hi20 * 0.975 and ret_1d > 0)
 
-    # Prefer official TWSE name & daily change if available
+    # Prefer official TWSE/TPEx name & daily change if available
     q = quote or {}
-    name = str(q.get("name") or code)
+    name = str(q.get("name") or TPEX_FALLBACK_NAMES.get(code) or code)
     if q.get("change_pct") is not None:
         ret_1d = float(q["change_pct"])
 
@@ -266,6 +294,7 @@ def evaluate_theme_stock(
     return {
         "code": code,
         "name": name,
+        "market": str(q.get("market") or ("TPEX" if code in TPEX_THEME_CODES else "TWSE")),
         "theme": theme,
         "price": round(cl, 2),
         "change_pct": round(ret_1d, 2),
@@ -299,7 +328,7 @@ def evaluate_theme_stock(
 
 
 def run_theme_rotation_screen(force_refresh: bool = False) -> dict[str, Any]:
-    """Run Taiwan 17-Theme Strong-Theme Rotation & Trend Leaders screen."""
+    """Run Taiwan 17-Theme Strong-Theme Rotation & Trend Leaders screen (TWSE + TPEx)."""
     if not force_refresh:
         cached = read_cache(THEME_RESULT_CACHE_KEY, ttl_seconds=1200)
         if cached and cached.get("themes"):
@@ -308,17 +337,25 @@ def run_theme_rotation_screen(force_refresh: bool = False) -> dict[str, Any]:
     ohlc_bundle = fetch_theme_ohlc_bundle(force_refresh=force_refresh)
     series_map = ohlc_bundle.get("series") or {}
 
-    # Load TWSE stock names & 5-day T86 institutional flows concurrently
+    # Load TWSE + TPEx stock names & 5-day institutional flows concurrently
     quotes_map: dict[str, dict[str, Any]] = {}
     t86_days: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_q = pool.submit(fetch_twse_all_stocks)
+        f_o = pool.submit(fetch_tpex_stocks)
         f_t = pool.submit(fetch_t86_multi_day, 5)
         try:
-            q_res = f_q.result()
-            quotes_map = q_res if isinstance(q_res, dict) else {}
+            o_res = f_o.result()
+            if isinstance(o_res, dict):
+                quotes_map.update(o_res)
         except Exception:
-            quotes_map = {}
+            pass
+        try:
+            q_res = f_q.result()
+            if isinstance(q_res, dict):
+                quotes_map.update(q_res)
+        except Exception:
+            pass
         try:
             t86_days = f_t.result() or []
         except Exception:
@@ -357,7 +394,7 @@ def run_theme_rotation_screen(force_refresh: bool = False) -> dict[str, Any]:
     for tname, codes in TW_THEME_CLUSTERS.items():
         members: list[dict[str, Any]] = []
         for code in codes:
-            s = series_map.get(f"{code}.TW")
+            s = series_map.get(_theme_yf_symbol(code))
             if not s:
                 continue
             ev = evaluate_theme_stock(

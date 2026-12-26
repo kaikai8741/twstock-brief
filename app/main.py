@@ -15,6 +15,7 @@ from app.config import BASE_DIR, get_public_settings, load_settings, save_settin
 from app.fetchers.us_market import search_us_tickers
 from app.services.briefing import build_daily_briefing, search_stock_universe
 from app.services.chip_screener import format_chip_screen_markdown, run_chip_moneyflow_screen
+from app.services.daytrade_screener import format_daytrade_screen_markdown, run_daytrade_screen
 from app.services.formatter import format_html_report, format_markdown_report
 from app.services.notifier import dispatch_notifications
 from app.services.scheduler import scheduler
@@ -152,6 +153,28 @@ async def export_theme_markdown(
     res = await asyncio.to_thread(run_theme_rotation_screen, force_refresh=refresh)
     md = format_theme_screen_markdown(res)
     filename = f"twstock_themes_{res['meta'].get('chip_date', 'latest')}.md"
+    if save:
+        save_report_file(filename, md)
+    return PlainTextResponse(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@app.get("/api/daytrade-screen")
+async def get_daytrade_screen(refresh: bool = Query(False)) -> dict[str, Any]:
+    return await asyncio.to_thread(run_daytrade_screen, force_refresh=refresh)
+
+
+@app.get("/api/export/daytrade-markdown")
+async def export_daytrade_markdown(
+    refresh: bool = Query(False),
+    save: bool = Query(False),
+) -> PlainTextResponse:
+    res = await asyncio.to_thread(run_daytrade_screen, force_refresh=refresh)
+    md = format_daytrade_screen_markdown(res)
+    filename = f"twstock_daytrade_{res['meta'].get('twse_dt_date', 'latest')}.md"
     if save:
         save_report_file(filename, md)
     return PlainTextResponse(

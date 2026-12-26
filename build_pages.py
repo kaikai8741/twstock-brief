@@ -11,6 +11,7 @@ from pathlib import Path
 from app.config import BASE_DIR
 from app.services.briefing import build_daily_briefing
 from app.services.chip_screener import format_chip_screen_markdown, run_chip_moneyflow_screen
+from app.services.daytrade_screener import format_daytrade_screen_markdown, run_daytrade_screen
 from app.services.formatter import format_html_report, format_markdown_report
 from app.services.theme_screener import format_theme_screen_markdown, run_theme_rotation_screen
 from app.services.us_briefing import (
@@ -80,15 +81,20 @@ def build_static_site(use_cache: bool = False, use_ai: bool = True) -> Path:
     (DIST_DIR / "reports" / "tw_postmarket.html").write_text(format_html_report(tw_post), encoding="utf-8")
 
     # 2. Taiwan value, strong-theme rotation, & 5-day chip screeners
+    # (tw_val refreshes TWSE+TPEx fundamentals; tw_themes refreshes 5-day T86+TPEx flows;
+    #  tw_chips reuses those fresh caches so TPEx isn't hit twice in the same run)
     tw_val = run_value_screen(force_refresh=not use_cache)
     tw_themes = run_theme_rotation_screen(force_refresh=not use_cache)
-    tw_chips = run_chip_moneyflow_screen(force_refresh=not use_cache)
+    tw_chips = run_chip_moneyflow_screen(force_refresh=False)
+    tw_daytrade = run_daytrade_screen(force_refresh=not use_cache)
     _dump("data/tw_value.json", tw_val)
     _dump("data/tw_themes.json", tw_themes)
     _dump("data/tw_chips.json", tw_chips)
+    _dump("data/tw_daytrade.json", tw_daytrade)
     (DIST_DIR / "reports" / "tw_value.md").write_text(format_value_screen_markdown(tw_val), encoding="utf-8")
     (DIST_DIR / "reports" / "tw_themes.md").write_text(format_theme_screen_markdown(tw_themes), encoding="utf-8")
     (DIST_DIR / "reports" / "tw_chips.md").write_text(format_chip_screen_markdown(tw_chips), encoding="utf-8")
+    (DIST_DIR / "reports" / "tw_daytrade.md").write_text(format_daytrade_screen_markdown(tw_daytrade), encoding="utf-8")
 
     # 3. US briefings & US value screener
     us_post = build_us_daily_briefing(mode="postmarket", force_refresh=not use_cache)

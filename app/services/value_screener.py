@@ -165,7 +165,7 @@ def evaluate_stock_value(
         if current_ratio is not None and current_ratio < min_curr:
             return None
         min_op_margin = 2.5 if (is_large_cap and roe_pct >= 14.0) else 4.5
-        if op_margin < min_op_margin or op_margin > gross_margin + 2.0:
+        if op_margin < min_op_margin or (gross_margin > 0 and op_margin > gross_margin + 2.0):
             return None
     if rev_ytd_yoy < -8.0:
         return None
@@ -454,6 +454,7 @@ def evaluate_stock_value(
     return {
         "code": code,
         "name": name,
+        "market": str(quote.get("market") or "TWSE"),
         "industry": industry,
         "is_financial": is_financial,
         "is_peak_cycle": is_peak_cycle,

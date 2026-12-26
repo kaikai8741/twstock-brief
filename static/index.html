@@ -62,6 +62,10 @@
           <span>強勢族群順勢</span>
           <span id="navBadgeThemes" class="subnav-count" style="display:none;"></span>
         </button>
+        <button class="subnav-btn" data-view="daytrade" role="tab" aria-selected="false">
+          <span>當沖標的</span>
+          <span id="navBadgeDaytrade" class="subnav-count" style="display:none;"></span>
+        </button>
         <button class="subnav-btn" data-view="chips" role="tab" aria-selected="false">
           <span>籌碼與資金流向</span>
           <span id="navBadgeChips" class="subnav-count" style="display:none;"></span>
@@ -275,7 +279,7 @@
         </div>
 
         <div id="valueMethodHint" class="method-hint">
-          <span><strong>順勢價值核心（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：低於自身 3 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾（自動排除破年線空頭股與景氣高峰陷阱）。</span>
+          <span><strong>順勢價值核心（限市值 ≥ 500 億、日成交 ≥ 5 億、上市櫃滿 3 年）</strong>：低於自身 3 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾（自動排除破年線空頭股與景氣高峰陷阱）。</span>
         </div>
 
         <div class="table-wrap">
@@ -374,7 +378,75 @@
       </section>
     </div>
 
-    <!-- ================= TAB 4: 籌碼與資金流向 ================= -->
+    <!-- ================= TAB 4: 當沖標的 ================= -->
+    <div id="view-daytrade" class="view-pane" role="tabpanel">
+      <div id="daytradeKpiStrip" class="page-kpi-grid">
+        <div class="kpi-pill-card">
+          <div class="kpi-pill-label">上市 / 上櫃當沖成交比重</div>
+          <div class="kpi-pill-value">--</div>
+          <div class="kpi-pill-sub">證交所 TWTB4U ＋ 櫃買中心統計</div>
+        </div>
+        <div class="kpi-pill-card">
+          <div class="kpi-pill-label">開高轉弱空候選（主力）</div>
+          <div class="kpi-pill-value">--</div>
+          <div class="kpi-pill-sub">限雙向可空・5日均量≥10億・振幅≥4%</div>
+        </div>
+        <div class="kpi-pill-card">
+          <div class="kpi-pill-label">超賣急殺反彈多候選</div>
+          <div class="kpi-pill-value">--</div>
+          <div class="kpi-pill-sub">近5日累跌≤-4.5%・靜待恐慌開低-3%</div>
+        </div>
+        <div class="kpi-pill-card">
+          <div class="kpi-pill-label">3Y 真實盤中回測（含稅費）</div>
+          <div class="kpi-pill-value up" style="font-size:18px;">+167.3%</div>
+          <div class="kpi-pill-sub">MDD -10.2%｜Sharpe 2.13｜滑價壓測 +83.0%</div>
+        </div>
+      </div>
+
+      <section id="sec-daytrade-screen" class="section-card" aria-label="上市櫃官方核可當沖標的雷達">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">台股當沖標的雷達（上市＋上櫃・全數附多空方向與回測策略）</h2>
+            <span id="daytradeMetaSub" class="section-sub">正在掃描證交所與櫃買中心官方當沖統計、5 日均量／振幅與單檔跳動成本…</span>
+          </div>
+          <div class="tab-bar" id="daytradeTabs" role="tablist">
+            <button class="tab-btn active" data-tab="top_picks">今日綜合推薦 (多+空)</button>
+            <button class="tab-btn" data-tab="gap_fail_short">做空主力・開高轉弱空</button>
+            <button class="tab-btn" data-tab="oversold_panic_long">做多主力・超賣急殺多</button>
+            <button class="tab-btn" data-tab="weak_orb_short">做空短線・破線15分空</button>
+          </div>
+        </div>
+
+        <div id="daytradeRuleBanner" class="value-guide-note" style="margin-bottom:14px;">
+          <strong>每檔皆綁定實測正報酬策略（未過關不入榜）：</strong>
+          經 3 年 60 分K＋60 日 5 分K 扣除真實稅費與滑價驗證，台股盲目開盤追多 3 年虧 <strong>-98.8%</strong>、開盤盲空亦易遭急拉掃損。
+          本表將每檔標的明確標註 <strong>做多／做空方向</strong> 與 <strong>對應回測策略</strong>（主力組合 3Y <strong>+167.3%</strong>、MDD -10.2%、滑價壓測 +83.0%），操作務必等盤中觸發價位確認、嚴守停損並於 <strong>13:20 前強制平倉</strong>。
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table data-table-spacious">
+            <thead>
+              <tr>
+                <th>代號 / 名稱</th>
+                <th>當日方向</th>
+                <th class="num">昨收 (漲跌)</th>
+                <th class="num">均量 / 振幅</th>
+                <th class="num">5日 / 跳動</th>
+                <th>對應回測策略（實測績效）</th>
+                <th id="daytradeTriggerHead">當日操作建議與觸發價位</th>
+                <th class="num">風控 (停損/停利)</th>
+                <th class="num local-only">追蹤</th>
+              </tr>
+            </thead>
+            <tbody id="daytradeTableBody">
+              <tr><td colspan="9" class="empty-state">正在彙整上市櫃官方當沖標的、多空方向與回測策略…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= TAB 5: 籌碼與資金流向 ================= -->
     <div id="view-chips" class="view-pane" role="tabpanel">
       <!-- 1. Today's Market Institutional Summary -->
       <section id="sec-chips-summary" class="section-card" aria-label="今日三大法人與融資融券">

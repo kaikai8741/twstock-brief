@@ -8,10 +8,12 @@ const state = {
   briefing: null,
   valueScreen: null,
   themeScreen: null,
+  daytradeScreen: null,
   chipScreen: null,
   activeMoverTab: "strong",
   activeValueTab: "buffett_picks",
   activeThemeLeaderTab: "trend_leaders",
+  activeDaytradeTab: "top_picks",
   activeChipScreenTab: "value_chip_confluence",
   activeNewsTab: "all",
   newsQuery: "",
@@ -20,7 +22,7 @@ const state = {
   selectedSuggestionName: "",
 };
 
-const VALID_VIEWS = ["overview", "value", "themes", "chips", "news"];
+const VALID_VIEWS = ["overview", "value", "themes", "daytrade", "chips", "news"];
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg, duration = 2600) {
@@ -881,11 +883,11 @@ function fmtMarketCapYi(yi) {
 
 const VALUE_TAB_HINTS = {
   buffett_picks:
-    "<strong>順勢價值核心（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：低於自身 3 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾。滑鼠移至內在價、PE 或趨勢標籤可查看完整拆解。",
+    "<strong>順勢價值核心（限市值 ≥ 500 億、日成交 ≥ 5 億、上市櫃滿 3 年）</strong>：低於自身 3 年常態本益比 × 營收與法人估明年 EPS 未衰退 × 防接刀趨勢過濾。滑鼠移至內在價、PE 或趨勢標籤可查看完整拆解。",
   garp_picks:
-    "<strong>主流成長 GARP（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：高 ROE（≥ 15%）× 法人估明年 EPS 雙位數成長（≥ 12%）× 前瞻 PEG ≤ 1.25 或低於常態 PE × 避開破年線空頭股。",
+    "<strong>主流成長 GARP（限市值 ≥ 500 億、日成交 ≥ 5 億、上市櫃滿 3 年）</strong>：高 ROE（≥ 15%）× 法人估明年 EPS 雙位數成長（≥ 12%）× 前瞻 PEG ≤ 1.25 或低於常態 PE × 避開破年線空頭股。",
   moat_watchlist:
-    "<strong>護城河等回檔（限市值 ≥ 500 億、日成交 ≥ 5 億、上市滿 3 年）</strong>：基本面品質分 ≥ 36 且趨勢健康的一線龍頭，目前價位接近合理價（安全邊際 -15% ~ +10%），適合列入回檔觀察名單。",
+    "<strong>護城河等回檔（限市值 ≥ 500 億、日成交 ≥ 5 億、上市櫃滿 3 年）</strong>：基本面品質分 ≥ 36 且趨勢健康的一線龍頭，目前價位接近合理價（安全邊際 -15% ~ +10%），適合列入回檔觀察名單。",
 };
 
 function renderTrendBadge(x) {
@@ -968,7 +970,7 @@ function renderValueScreenTable() {
       <div class="kpi-pill-card">
         <div class="kpi-pill-label">常態 PE / 法人 EPS 覆蓋</div>
         <div class="kpi-pill-value">${(meta.hist_pe_covered_count || 0).toLocaleString("en-US")} / ${(meta.analyst_est_covered_count || 0).toLocaleString("en-US")}</div>
-        <div class="kpi-pill-sub">近 16 季中位數 ＋ 主流股今明年預估</div>
+        <div class="kpi-pill-sub">上市櫃 3 年中位數 ＋ 主流股今明年預估</div>
       </div>
       <div class="kpi-pill-card">
         <div class="kpi-pill-label">財報與資料基準</div>
@@ -989,6 +991,7 @@ function renderValueScreenTable() {
       const v = x.valuations || {};
       const s = x.scores || {};
       const watched = state.watchlistCodes.has(x.code);
+      const otcTag = x.market === "TPEX" ? `<span class="mkt-pill-otc" title="上櫃 (TPEx)">櫃</span>` : "";
       const warnTag = (x.warnings && x.warnings.length)
         ? `<span class="badge badge-watch" title="${escapeHtml(x.warnings.join("；"))}">留意</span>`
         : "";
@@ -1038,7 +1041,7 @@ function renderValueScreenTable() {
             <div class="stock-cell">
               <span class="stock-code">${escapeHtml(x.code)}</span>
               <span class="stock-name">${escapeHtml(x.name)}</span>
-              ${warnTag}
+              ${otcTag}${warnTag}
             </div>
           </td>
           <td>
@@ -1179,12 +1182,14 @@ function renderChipScreen() {
         .map((s) => `<span class="badge ${badgeCls(s)}">${escapeHtml(s)}</span>`)
         .join(" ");
       const marginCls = x.margin_diff < 0 ? "up" : x.margin_diff > 200 ? "down" : "flat";
+      const otcTag = x.market === "TPEX" ? `<span class="mkt-pill-otc" title="上櫃 (TPEx)">櫃</span>` : "";
       return `
         <tr>
           <td>
             <div class="stock-cell">
               <span class="stock-code">${escapeHtml(x.code)}</span>
               <span class="stock-name">${escapeHtml(x.name)}</span>
+              ${otcTag}
             </div>
           </td>
           <td><span class="section-sub">${escapeHtml(x.industry)}</span></td>
@@ -1248,7 +1253,7 @@ function renderThemeScreen() {
 
   const subEl = $("themeLeadersMetaSub");
   if (subEl) {
-    subEl.textContent = `資料時間 ${meta.fetched_at || "--"}（法人籌碼 ${meta.chip_date || "--"}）｜僅從前 3 大強勢族群挑股，乖離 >18% 自動警示不追高`;
+    subEl.textContent = `資料時間 ${meta.fetched_at || "--"}（上市櫃法人籌碼 ${meta.chip_date || "--"}）｜僅從前 3 大強勢族群挑股，乖離 >18% 自動警示不追高`;
   }
 
   // 1. Render Leaders Table (trend_leaders or breakout_leaders)
@@ -1262,6 +1267,7 @@ function renderThemeScreen() {
       lBody.innerHTML = rows
         .map((r) => {
           const watched = state.watchlistCodes.has(r.code);
+          const otcTag = r.market === "TPEX" ? `<span class="mkt-pill-otc" title="上櫃 (TPEx)">櫃</span>` : "";
           const rp = r.risk_plan || {};
           const tagCls = r.action_tier <= 2 ? "badge-watch" : (r.action_tier === 5 ? "badge-sell" : "badge-tag");
           const biasCls = r.bias_ma20 > 18 ? "down" : (r.bias_ma20 > 0 ? "up" : "flat");
@@ -1271,6 +1277,7 @@ function renderThemeScreen() {
                 <div class="stock-cell">
                   <span class="stock-code">${escapeHtml(r.code)}</span>
                   <span class="stock-name">${escapeHtml(r.name)}</span>
+                  ${otcTag}
                 </div>
               </td>
               <td><span class="badge badge-tag">${escapeHtml(r.theme)}</span></td>
@@ -1360,6 +1367,172 @@ async function loadChipScreen(refresh = false) {
   }
 }
 
+function renderDaytradeScreen() {
+  const data = state.daytradeScreen;
+  if (!data) return;
+
+  const meta = data.meta || {};
+  const dtBadge = $("navBadgeDaytrade");
+  const topCnt = meta.top_picks_count || meta.verified_count || 0;
+  if (dtBadge && topCnt > 0) {
+    dtBadge.textContent = topCnt;
+    dtBadge.style.display = "inline-flex";
+  }
+
+  const kpiStrip = $("daytradeKpiStrip");
+  if (kpiStrip) {
+    kpiStrip.innerHTML = `
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">上市 / 上櫃當沖成交比重</div>
+        <div class="kpi-pill-value" style="font-size:19px;">${fmtNum(meta.twse_dt_ratio_pct, 1)}% / ${fmtNum(meta.tpex_dt_ratio_pct, 1)}%</div>
+        <div class="kpi-pill-sub">資料日 ${escapeHtml(meta.twse_dt_date || "--")}｜官方核可 ${fmtNum(meta.eligible_universe || 0, 0)} 檔</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">今日多空方向分布（全具回測）</div>
+        <div class="kpi-pill-value" style="font-size:18px;">
+          <span class="up">做多 ${meta.long_dir_count || 0}</span> / <span class="down">做空 ${meta.short_dir_count || 0}</span>
+        </div>
+        <div class="kpi-pill-sub">另含雙向條件 ${meta.dual_dir_count || 0} 檔｜共 ${meta.verified_count || 0} 檔達標</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">做空主力 / 做多主力池</div>
+        <div class="kpi-pill-value" style="font-size:18px;">${meta.gap_fail_short_count || 0} / ${meta.oversold_panic_long_count || 0} 檔</div>
+        <div class="kpi-pill-sub">開高轉弱空(S_B/S_E) ｜ 超賣急殺多(L_3/L_B)</div>
+      </div>
+      <div class="kpi-pill-card">
+        <div class="kpi-pill-label">3Y 真實盤中回測（含稅費）</div>
+        <div class="kpi-pill-value up" style="font-size:19px;">+167.3%</div>
+        <div class="kpi-pill-sub">MDD -10.2%｜Sharpe 2.13｜滑價壓測 +83.0%</div>
+      </div>
+    `;
+  }
+
+  const subEl = $("daytradeMetaSub");
+  if (subEl) {
+    subEl.textContent = `資料時間 ${meta.fetched_at || "--"}（當沖統計 ${meta.twse_dt_date || "--"}）｜全數通過 3 年 60m / 60 日 5m 真實稅費回測，每檔標註明確多空方向`;
+  }
+
+  const tab = state.activeDaytradeTab || "top_picks";
+  const rows = data[tab] || [];
+  const tbody = $("daytradeTableBody");
+  if (!tbody) return;
+
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">此當沖策略目前無符合條件之上市櫃標的</td></tr>`;
+    return;
+  }
+
+  const dirPillHtml = (dirCode, label) => {
+    if (dirCode === "LONG") return `<span class="dt-dir-pill dt-dir-long">▲ ${escapeHtml(label || "做多")}</span>`;
+    if (dirCode === "SHORT") return `<span class="dt-dir-pill dt-dir-short">▼ ${escapeHtml(label || "做空")}</span>`;
+    return `<span class="dt-dir-pill dt-dir-dual">⇅ ${escapeHtml(label || "條件雙向")}</span>`;
+  };
+
+  tbody.innerHTML = rows
+    .map((r) => {
+      const watched = state.watchlistCodes.has(r.code);
+      const otcTag = r.market === "TPEX" ? `<span class="mkt-pill-otc" title="上櫃 (TPEx)">櫃</span>` : "";
+      const noShortTag = !r.can_short_dt ? `<span class="mkt-pill-noshort" title="暫停先賣後買，僅限先買後賣">禁空</span>` : "";
+
+      let dirHtml = "";
+      let stratTitle = "";
+      let stratPerf = "";
+      let stratTip = r.strategy_backtest_detail || "";
+      let triggerHtml = "";
+      let riskHtml = "";
+
+      if (tab === "gap_fail_short") {
+        dirHtml = dirPillHtml("SHORT", "做空");
+        const isSE = !r.is_gap_fail_short && r.is_overext_short;
+        stratTitle = isSE ? "S_E 高乖離轉弱空" : (r.is_overheated_fade ? "🔥 S_B 隔日沖過熱空" : "S_B 開高轉弱空");
+        stratPerf = isSE ? "3Y +65.6%｜Shp 1.58" : "3Y +100.7%｜勝率52.4%";
+        stratTip = isSE
+          ? "3年60分K(1,165筆)含稅費+65.6%、MDD -9.4%、滑價壓測+26.9%"
+          : "3年60分K(1,372筆)含稅費+100.7%、MDD -9.4%、Sharpe 1.88；60日5分K+20.8%";
+        triggerHtml = `<div>開高 ≥ <strong class="mono">${fmtNum(r.gap_up_trigger, 2)}</strong> (+1.5%) 確認翻黑空</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">絕不開盤盲空；等 09:15–10:30 跌破開盤價／VWAP 進場</div>`;
+        riskHtml = `<div class="mono">+2.0% / -5.0%</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
+      } else if (tab === "oversold_panic_long") {
+        dirHtml = dirPillHtml("LONG", "做多");
+        const isL3 = Boolean(r.is_oversold_panic_long);
+        stratTitle = isL3 ? "L_3 超賣急殺反彈多" : "L_B 急殺洗盤反彈多";
+        stratPerf = isL3 ? "3Y +34.4%｜PF 1.32" : "3Y +21.3%｜PF 1.17";
+        stratTip = isL3
+          ? "3年60分K(377筆)含稅費+34.4%、滑價壓測+23.3%、2024-2026全正"
+          : "3年60分K(443筆)含稅費+21.3%、滑價壓測+9.6%、2024-2026全正";
+        const pxTrig = isL3 ? r.panic_dn_trigger : (r.washout_dn_trigger || r.panic_dn_trigger);
+        const pctTag = isL3 ? "-3.0%" : "-1.5%";
+        triggerHtml = `<div>恐慌開低 ≤ <strong class="mono">${fmtNum(pxTrig, 2)}</strong> (${pctTag}) 承接做多</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">${isL3 ? `近5日累跌 ${fmtSigned(r.ret_5d, 1, "%")}，急殺宣洩搶短線反彈` : `昨日重挫 ${fmtSigned(r.change_pct, 1, "%")}，開低洗盤承接反彈`}</div>`;
+        riskHtml = `<div class="mono">-2.5% / +6.0%</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
+      } else if (tab === "weak_orb_short") {
+        dirHtml = dirPillHtml("SHORT", "做空");
+        stratTitle = "5m 破線15分破低空";
+        stratPerf = "60D 5m +11.1%｜勝率59.2%";
+        stratTip = "60日5分K(152筆)含稅費+11.1%、勝率59.2%、PF 1.47、Sharpe 2.95";
+        triggerHtml = `<div>跌破 09:15 前低且低於開盤價順勢空</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">空頭破 MA5/MA20；開盤不追大跌 (&gt;-4.5%)</div>`;
+        riskHtml = `<div class="mono">+2.0% / 移停1.8%</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
+      } else {
+        // Default tab: top_picks (今日綜合推薦 多+空) — uses each stock's exact primary verified strategy & direction
+        dirHtml = dirPillHtml(r.direction, r.direction_label);
+        stratTitle = `${r.is_overheated_fade ? "🔥 " : ""}${r.primary_strategy || ""} ${r.strategy_name || ""}`.trim();
+        stratPerf = r.strategy_backtest || "";
+        triggerHtml = `<div>${escapeHtml(r.playbook || "")}</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">${escapeHtml(r.playbook_sub || "")}</div>`;
+        riskHtml = `<div class="mono">${escapeHtml(r.risk_text || "13:20 平倉")}</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
+      }
+
+      const tickCls = r.tick_pct <= 0.16 ? "up" : (r.tick_pct > 0.30 ? "down" : "flat");
+
+      return `
+        <tr>
+          <td>
+            <div class="stock-cell">
+              <span class="stock-code">${escapeHtml(r.code)}</span>
+              <span class="stock-name">${escapeHtml(r.name)}</span>
+              ${otcTag}${noShortTag}
+            </div>
+          </td>
+          <td>${dirHtml}</td>
+          <td class="num">
+            <div class="mono" style="font-weight:700;">${fmtNum(r.price, 2)}</div>
+            <div class="section-sub ${clsSign(r.change_pct)}" style="font-size:11.5px;">${fmtSigned(r.change_pct, 2, "%")}</div>
+          </td>
+          <td class="num">
+            <div class="mono" style="font-weight:600;">${fmtNum(r.avg_val_5d_yi, 1)}億 <span class="section-sub">(${fmtNum(r.vol_ratio, 1)}x)</span></div>
+            <div class="section-sub" style="font-size:11.5px;">振幅 ${fmtNum(r.avg_amp_5d, 1)}% · 沖 ${fmtNum(r.dt_ratio_pct, 0)}%</div>
+          </td>
+          <td class="num" title="升降單位 ${r.tick_size} 元 / 股價 ${r.price} 元｜${escapeHtml(r.trend_label || "")}">
+            <div class="mono ${clsSign(r.ret_5d)}" style="font-weight:600;">${fmtSigned(r.ret_5d, 1, "%")}</div>
+            <div class="section-sub ${tickCls}" style="font-size:11.5px;">跳動 ${fmtNum(r.tick_pct, 2)}%</div>
+          </td>
+          <td class="dt-strat-cell" title="${escapeHtml(stratTip)}">
+            <div style="font-weight:700;font-size:12.5px;">${escapeHtml(stratTitle)}</div>
+            <div class="section-sub" style="font-size:11px;margin-top:2px;">${escapeHtml(stratPerf)}</div>
+          </td>
+          <td class="dt-trigger-cell">${triggerHtml}</td>
+          <td class="num" title="嚴格紀律：13:20 前強制平倉不留倉">${riskHtml}</td>
+          <td class="num local-only">
+            <button class="btn btn-sm ${watched ? "btn-ghost" : ""}" data-quick-add="${escapeHtml(r.code)}" data-quick-name="${escapeHtml(r.name)}" ${watched ? "disabled" : ""}>
+              ${watched ? "已追蹤" : "+ 追蹤"}
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+async function loadDaytradeScreen(refresh = false) {
+  try {
+    const url = window.STATIC_MODE ? "./data/tw_daytrade.json" : `/api/daytrade-screen?refresh=${refresh ? "true" : "false"}`;
+    const res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.daytradeScreen = await res.json();
+    renderDaytradeScreen();
+  } catch (err) {
+    if ($("daytradeMetaSub")) {
+      $("daytradeMetaSub").textContent = `當沖標的載入失敗：${err.message}`;
+    }
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   if (window.STATIC_MODE) {
     document.body.classList.add("static-mode");
@@ -1375,7 +1548,7 @@ document.addEventListener("DOMContentLoaded", () => {
     showToast(`已切換為${label}`);
   });
 
-  // Restore active tab from URL hash (#value, #themes, #chips, #news, #overview)
+  // Restore active tab from URL hash (#value, #themes, #daytrade, #chips, #news, #overview)
   const initialHash = window.location.hash.replace(/^#/, "");
   if (VALID_VIEWS.includes(initialHash)) {
     switchPrimaryView(initialHash, { updateHash: false, scrollTop: false });
@@ -1398,6 +1571,14 @@ document.addEventListener("DOMContentLoaded", () => {
     state.activeThemeLeaderTab = btn.dataset.tab;
     renderThemeScreen();
   });
+  $("daytradeTabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    $("daytradeTabs").querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.activeDaytradeTab = btn.dataset.tab;
+    renderDaytradeScreen();
+  });
   $("chipScreenTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
@@ -1409,5 +1590,6 @@ document.addEventListener("DOMContentLoaded", () => {
   loadBriefing({ mode: "auto", refresh: false });
   loadValueScreen(false);
   loadThemeScreen(false);
+  loadDaytradeScreen(false);
   loadChipScreen(false);
 });
