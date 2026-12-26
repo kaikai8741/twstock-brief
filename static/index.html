@@ -98,7 +98,7 @@
         <div class="summary-grid">
           <ul id="summaryBullets" class="summary-bullets"></ul>
           <aside class="checklist-box">
-            <h3 class="checklist-title">今日速讀觀察清單</h3>
+            <h3 id="summaryChecklistTitle" class="checklist-title">速讀觀察清單</h3>
             <ul id="summaryChecklist" class="checklist-list"></ul>
           </aside>
         </div>
@@ -227,7 +227,7 @@
         <div class="section-header">
           <div class="section-title-group">
             <h2 class="section-title">重點權值與自選股雷達</h2>
-            <span class="section-sub">一次掌握報價、法人進出與當日個股新聞重訊</span>
+            <span class="section-sub">一次掌握最新收盤報價、法人進出與個股新聞重訊</span>
           </div>
 
           <form id="watchlistAddForm" class="watchlist-add-bar local-only" autocomplete="off">
@@ -410,7 +410,7 @@
             <span id="daytradeMetaSub" class="section-sub">正在掃描證交所與櫃買中心官方當沖統計、5 日均量／振幅與單檔跳動成本…</span>
           </div>
           <div class="tab-bar" id="daytradeTabs" role="tablist">
-            <button class="tab-btn active" data-tab="top_picks">今日綜合推薦 (多+空)</button>
+            <button id="daytradeTopTabBtn" class="tab-btn active" data-tab="top_picks">綜合推薦 (多+空)</button>
             <button class="tab-btn" data-tab="gap_fail_short">做空主力・開高轉弱空</button>
             <button class="tab-btn" data-tab="oversold_panic_long">做多主力・超賣急殺多</button>
             <button class="tab-btn" data-tab="weak_orb_short">做空短線・破線15分空</button>
@@ -418,9 +418,8 @@
         </div>
 
         <div id="daytradeRuleBanner" class="value-guide-note" style="margin-bottom:14px;">
-          <strong>每檔皆綁定實測正報酬策略（未過關不入榜）：</strong>
-          經 3 年 60 分K＋60 日 5 分K 扣除真實稅費與滑價驗證，台股盲目開盤追多 3 年虧 <strong>-98.8%</strong>、開盤盲空亦易遭急拉掃損。
-          本表將每檔標的明確標註 <strong>做多／做空方向</strong> 與 <strong>對應回測策略</strong>（主力組合 3Y <strong>+167.3%</strong>、MDD -10.2%、滑價壓測 +83.0%），操作務必等盤中觸發價位確認、嚴守停損並於 <strong>13:20 前強制平倉</strong>。
+          <strong>資料基準與 T-1 無前視偏誤設計：</strong>
+          證交所與櫃買中心官方當沖統計均於每日盤後公布，本表一律以<strong>最近收盤交易日（前盤）</strong>之量價與官方當沖數據，預先產出<strong>次一交易日盤中</strong>之多空方向與觸發價位（未通過 3 年 60m＋60 日 5m 含稅費回測不入榜，主力組合 3Y <strong>+167.3%</strong>、MDD -10.2%）。實戰務必等盤中觸發價確認、嚴守停損並於 <strong>13:20 前強制平倉</strong>。
         </div>
 
         <div class="table-wrap">
@@ -428,12 +427,12 @@
             <thead>
               <tr>
                 <th>代號 / 名稱</th>
-                <th>當日方向</th>
-                <th class="num">昨收 (漲跌)</th>
+                <th>盤中方向</th>
+                <th id="daytradeCloseHead" class="num">基準收盤 (漲跌)</th>
                 <th class="num">均量 / 振幅</th>
                 <th class="num">5日 / 跳動</th>
                 <th>對應回測策略（實測績效）</th>
-                <th id="daytradeTriggerHead">當日操作建議與觸發價位</th>
+                <th id="daytradeTriggerHead">盤中操作建議與觸發價位</th>
                 <th class="num">風控 (停損/停利)</th>
                 <th class="num local-only">追蹤</th>
               </tr>
@@ -448,11 +447,11 @@
 
     <!-- ================= TAB 5: 籌碼與資金流向 ================= -->
     <div id="view-chips" class="view-pane" role="tabpanel">
-      <!-- 1. Today's Market Institutional Summary -->
-      <section id="sec-chips-summary" class="section-card" aria-label="今日三大法人與融資融券">
+      <!-- 1. Latest Market Institutional Summary -->
+      <section id="sec-chips-summary" class="section-card" aria-label="大盤籌碼三大法人與融資融券">
         <div class="section-header">
           <div class="section-title-group">
-            <h2 class="section-title">今日大盤籌碼：三大法人與融資融券</h2>
+            <h2 id="chipsSummaryTitle" class="section-title">大盤籌碼：三大法人與融資融券</h2>
             <span id="chipsDateSub" class="section-sub">單位：億元 / 張</span>
           </div>
         </div>

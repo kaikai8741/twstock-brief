@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -43,7 +43,40 @@ from app.storage import read_cache, read_stale_cache, write_cache
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 DT_OHLC_CACHE_KEY = "tw_all_daytrade_ohlc_2mo_v1"
-DT_RESULT_CACHE_KEY = "tw_all_daytrade_screen_result_v2"
+DT_RESULT_CACHE_KEY = "tw_all_daytrade_screen_result_v3"
+
+
+def compute_next_trading_date(base_close_date: str, now: datetime | None = None) -> str:
+    """Resolve the next Taiwan trading session date applicable to T-1 day-trade plans.
+
+    Because official TWSE/TPEx day-trade stats & close prices are published after market close,
+    signals computed from ``base_close_date`` always apply to the *next* trading session:
+      - If ``now`` (Taipei time) is a weekday strictly after ``base_close_date`` and before 13:30,
+        the upcoming/active session is today.
+      - Otherwise (post-market on ``base_close_date``, weekend, or after 13:30 on a holiday),
+        advance to the next weekday after ``max(base_close_date, today)``.
+    """
+    if not base_close_date:
+        return ""
+    try:
+        base_d = date.fromisoformat(base_close_date[:10])
+    except ValueError:
+        return ""
+
+    dt = now or datetime.now(TAIPEI_TZ)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=TAIPEI_TZ)
+    else:
+        dt = dt.astimezone(TAIPEI_TZ)
+    today = dt.date()
+
+    if today > base_d and today.weekday() < 5 and (dt.hour < 13 or (dt.hour == 13 and dt.minute < 30)):
+        return today.isoformat()
+
+    cand = max(base_d, today) + timedelta(days=1)
+    while cand.weekday() >= 5:
+        cand += timedelta(days=1)
+    return cand.isoformat()
 
 
 STRATEGY_META: dict[str, dict[str, str]] = {
@@ -354,8 +387,8 @@ def evaluate_daytrade_candidate(
         direction = "LONG"
         direction_label = "做多"
         primary_strategy = "L_B"
-        playbook = f"昨日急殺洗盤：隔日開低 ≤ {washout_dn_15_px} (-1.5%) 承接反彈"
-        playbook_sub = f"昨日重挫 {change_pct:+.1f}%，開低宣洩停損盤時進場做多；13:20 前平倉"
+        playbook = f"急殺洗盤多：開低 ≤ {washout_dn_15_px} (-1.5%) 承接反彈"
+        playbook_sub = f"基準收盤重挫 {change_pct:+.1f}%，開盤再殺宣洩停損盤時承接做多；13:20 前平倉"
         risk_text = "-2.5% / +6.0%"
     elif is_overext_short:
         # High bias above MA20 -> Primary SHORT (S_E or S_B)
@@ -573,12 +606,20 @@ def run_daytrade_screen(force_refresh: bool = False) -> dict[str, Any]:
     short_dir_count = sum(1 for x in verified_all if x["direction"] == "SHORT")
     dual_dir_count = sum(1 for x in verified_all if x["direction"] == "DUAL")
 
-    now_str = datetime.now(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
+    now_dt = datetime.now(TAIPEI_TZ)
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M")
+    twse_dt_date = dt_bundle.get("twse_date", "") or ""
+    tpex_dt_date = dt_bundle.get("tpex_date", "") or ""
+    base_close_date = twse_dt_date or tpex_dt_date
+    target_session_date = compute_next_trading_date(base_close_date, now=now_dt)
+
     result = {
         "meta": {
             "fetched_at": now_str,
-            "twse_dt_date": dt_bundle.get("twse_date", ""),
-            "tpex_dt_date": dt_bundle.get("tpex_date", ""),
+            "base_close_date": base_close_date,
+            "target_session_date": target_session_date,
+            "twse_dt_date": twse_dt_date,
+            "tpex_dt_date": tpex_dt_date,
             "twse_dt_ratio_pct": (dt_bundle.get("twse_summary") or {}).get("dt_buy_ratio_pct", 0.0),
             "tpex_dt_ratio_pct": (dt_bundle.get("tpex_summary") or {}).get("dt_buy_ratio_pct", 0.0),
             "eligible_universe": len(dt_stocks),
@@ -616,15 +657,18 @@ def run_daytrade_screen(force_refresh: bool = False) -> dict[str, Any]:
 
 def format_daytrade_screen_markdown(data: dict[str, Any]) -> str:
     meta = data.get("meta") or {}
+    base_date = meta.get("base_close_date") or meta.get("twse_dt_date") or ""
+    target_date = meta.get("target_session_date") or "次一交易日"
     lines = [
-        f"# 台股當沖標的雷達（上市＋上櫃・全數附回測策略與多空方向）— {meta.get('twse_dt_date', '')}",
+        f"# 台股當沖標的雷達（上市＋上櫃・全數附回測策略與多空方向）— 基準收盤 {base_date} → 適用 {target_date} 盤中",
         "",
+        f"- 資料基準日：**{base_date} 收盤與官方當沖統計**（T-1 無前視偏誤）→ 適用 **{target_date} 盤中操作**",
         f"- 市場當沖成交比重：上市 **{meta.get('twse_dt_ratio_pct', 0):.1f}%** ｜ 上櫃 **{meta.get('tpex_dt_ratio_pct', 0):.1f}%**",
         f"- 具備回測實證策略標的：**{meta.get('verified_count', 0)} 檔**（做空 {meta.get('short_dir_count', 0)} / 做多 {meta.get('long_dir_count', 0)} / 雙向 {meta.get('dual_dir_count', 0)}）",
         "- 3 年真實盤中回測（開高轉弱空 + 超賣急殺多，每日上限 5 檔）：標準稅費 0.24% **`+167.3%`**（MDD -10.2%、Sharpe 2.13）；滑價壓力 0.35% **`+83.0%`**。",
         "",
-        "## 今日綜合當沖推薦榜（每檔皆附當日多空方向＋回測策略＋操作價位）",
-        "| 代號 | 名稱 | 當日方向 | 回測策略 (實測績效) | 現價 | 5日均量(億) | 5日均振幅 | 當日操作建議 | 風控 |",
+        f"## 綜合當沖推薦榜（適用 {target_date} 盤中・每檔附多空方向＋回測策略＋觸發價位）",
+        "| 代號 | 名稱 | 盤中方向 | 回測策略 (實測績效) | 基準收盤 | 5日均量(億) | 5日均振幅 | 盤中操作建議 | 風控 |",
         "| :--- | :--- | :---: | :--- | ---: | ---: | ---: | :--- | :--- |",
     ]
     for r in (data.get("top_picks") or [])[:15]:

@@ -761,6 +761,51 @@ class TestChipMoneyFlowScreener(unittest.TestCase):
         self.assertTrue(c2["is_oversold_panic_long"])
         self.assertIn("僅限先買後賣", c2["tags"])
 
+        # 3. Single-day washout (L_B) uses date-neutral wording (no 昨日/隔日)
+        c3 = evaluate_daytrade_candidate(
+            code="3034",
+            quote={"name": "洗盤測試", "market": "TWSE", "close": 500.0, "change_pct": -4.2, "volume_lots": 5000, "trade_value_yi": 25.0},
+            dt_row={"market": "TWSE", "can_short_dt": True, "dt_shares": 2000000, "dt_turnover_yi": 10.0},
+            hist={"close": 500.0, "ma5": 510.0, "ma20": 505.0, "avg_val_5d_yi": 18.0, "vol_ratio": 1.3, "avg_amp_5d": 4.5, "today_amp": 5.0, "ret_1d": -4.2, "ret_5d": -2.0, "bias_ma20": -1.0},
+        )
+        self.assertIsNotNone(c3)
+        self.assertEqual(c3["primary_strategy"], "L_B")
+        self.assertNotIn("昨日", c3["playbook"])
+        self.assertNotIn("隔日", c3["playbook"])
+        self.assertNotIn("昨日", c3["playbook_sub"])
+
+    def test_daytrade_session_dates_and_premarket_wording(self):
+        from app.services.daytrade_screener import compute_next_trading_date
+
+        # Weekend after holiday: base Thu 12-24, now Sat 12-26 -> Mon 12-28
+        self.assertEqual(
+            compute_next_trading_date("2026-12-24", datetime(2026, 12, 26, 22, 20, tzinfo=TAIPEI_TZ)),
+            "2026-12-28",
+        )
+        # Weekday premarket morning: base Thu 12-24, now Mon 12-28 08:15 -> today Mon 12-28
+        self.assertEqual(
+            compute_next_trading_date("2026-12-24", datetime(2026, 12, 28, 8, 15, tzinfo=TAIPEI_TZ)),
+            "2026-12-28",
+        )
+        # Weekday postmarket: base Mon 12-28, now Mon 12-28 15:40 -> Tue 12-29
+        self.assertEqual(
+            compute_next_trading_date("2026-12-28", datetime(2026, 12, 28, 15, 40, tzinfo=TAIPEI_TZ)),
+            "2026-12-29",
+        )
+        # Holiday afternoon: base Thu 12-24, now Fri 12-25 15:40 -> Mon 12-28
+        self.assertEqual(
+            compute_next_trading_date("2026-12-24", datetime(2026, 12, 25, 15, 40, tzinfo=TAIPEI_TZ)),
+            "2026-12-28",
+        )
+
+        # Premarket executive summary watchlist bullet should label prior-close movers as 前盤, not 今日
+        b = _sample_briefing()
+        pre_sum = build_rule_based_summary(b, mode="premarket")
+        wl_bullets = [x["text"] for x in pre_sum["bullets"] if x["topic"] == "自選股雷達"]
+        self.assertTrue(wl_bullets)
+        self.assertIn("前盤波動焦點", wl_bullets[0])
+        self.assertNotIn("今日波動焦點", wl_bullets[0])
+
 
 if __name__ == "__main__":
     unittest.main()

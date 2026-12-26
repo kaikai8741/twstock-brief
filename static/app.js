@@ -538,6 +538,16 @@ function renderAll(briefing) {
   applyModeOrder(state.mode);
   renderMeta(briefing.meta);
   renderSummary(briefing.summary);
+  const checkTitle = $("summaryChecklistTitle");
+  if (checkTitle) {
+    checkTitle.textContent = state.mode === "premarket" ? "盤前速讀觀察清單" : "盤後速讀觀察清單";
+  }
+  const chipsTitle = $("chipsSummaryTitle");
+  if (chipsTitle) {
+    chipsTitle.textContent = state.mode === "premarket"
+      ? "前盤大盤籌碼：三大法人與融資融券"
+      : "大盤籌碼：三大法人與融資融券";
+  }
   renderGlobalMarket(briefing.global_market);
   renderMarketOverview(briefing.market);
   renderWatchlist(briefing.watchlist);
@@ -545,6 +555,9 @@ function renderAll(briefing) {
   renderSectors(briefing.market.sectors);
   renderMoverTable();
   renderNewsAndMops();
+  if (state.daytradeScreen) {
+    renderDaytradeScreen();
+  }
 }
 
 /* ---------- Data Fetching ---------- */
@@ -1151,7 +1164,7 @@ function renderChipScreen() {
   const isOutflowTab = tab === "inst_outflow_5d";
   const col5Head = $("chipCol5Head");
   if (col5Head) {
-    col5Head.textContent = isValTab ? "內在價(折價)" : "當日漲跌";
+    col5Head.textContent = isValTab ? "內在價(折價)" : "收盤漲跌";
   }
 
   const rows = data[tab] || [];
@@ -1367,11 +1380,69 @@ async function loadChipScreen(refresh = false) {
   }
 }
 
+function getTaipeiNowInfo() {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Taipei",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const dateStr = `${map.year}-${map.month}-${map.day}`;
+    const hour = Number(map.hour || 0);
+    const minute = Number(map.minute || 0);
+    const utcDate = new Date(`${dateStr}T00:00:00Z`);
+    return { dateStr, hour, minute, dow: utcDate.getUTCDay() }; // 0=Sun, 6=Sat
+  } catch {
+    return { dateStr: "", hour: 15, minute: 0, dow: 1 };
+  }
+}
+
+function nextWeekdayIso(isoDate) {
+  if (!isoDate || isoDate.length < 10) return "";
+  const d = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  do {
+    d.setUTCDate(d.getUTCDate() + 1);
+  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  return d.toISOString().slice(0, 10);
+}
+
+function resolveDaytradeSessionDates(meta) {
+  const baseDate = meta.base_close_date || meta.twse_dt_date || meta.tpex_dt_date || "";
+  let targetDate = meta.target_session_date || "";
+  const nowInfo = getTaipeiNowInfo();
+  const today = nowInfo.dateStr;
+
+  if (baseDate && (!targetDate || (today && targetDate < today))) {
+    const isWeekdayToday = nowInfo.dow >= 1 && nowInfo.dow <= 5;
+    const isBeforeClose = nowInfo.hour < 13 || (nowInfo.hour === 13 && nowInfo.minute < 30);
+    if (today && today > baseDate && isWeekdayToday && isBeforeClose) {
+      targetDate = today;
+    } else {
+      const anchor = today && today > baseDate ? today : baseDate;
+      targetDate = nextWeekdayIso(anchor);
+    }
+  }
+
+  const baseMd = baseDate.length >= 10 ? baseDate.slice(5) : "--";
+  const targetMd = targetDate.length >= 10 ? targetDate.slice(5) : "";
+  const isTodayTarget = Boolean(
+    targetDate && today && targetDate === today && baseDate !== today && state.mode === "premarket"
+  );
+  return { baseDate, baseMd, targetDate, targetMd, isTodayTarget };
+}
+
 function renderDaytradeScreen() {
   const data = state.daytradeScreen;
   if (!data) return;
 
   const meta = data.meta || {};
+  const { baseDate, baseMd, targetDate, targetMd, isTodayTarget } = resolveDaytradeSessionDates(meta);
   const dtBadge = $("navBadgeDaytrade");
   const topCnt = meta.top_picks_count || meta.verified_count || 0;
   if (dtBadge && topCnt > 0) {
@@ -1379,20 +1450,24 @@ function renderDaytradeScreen() {
     dtBadge.style.display = "inline-flex";
   }
 
+  const sessionPrefix = isTodayTarget
+    ? `今日 (${targetMd}) `
+    : (targetMd ? `次日 (${targetMd}) ` : "次一交易日 ");
+
   const kpiStrip = $("daytradeKpiStrip");
   if (kpiStrip) {
     kpiStrip.innerHTML = `
       <div class="kpi-pill-card">
         <div class="kpi-pill-label">上市 / 上櫃當沖成交比重</div>
         <div class="kpi-pill-value" style="font-size:19px;">${fmtNum(meta.twse_dt_ratio_pct, 1)}% / ${fmtNum(meta.tpex_dt_ratio_pct, 1)}%</div>
-        <div class="kpi-pill-sub">資料日 ${escapeHtml(meta.twse_dt_date || "--")}｜官方核可 ${fmtNum(meta.eligible_universe || 0, 0)} 檔</div>
+        <div class="kpi-pill-sub">基準收盤日 ${escapeHtml(baseDate || "--")}｜官方核可 ${fmtNum(meta.eligible_universe || 0, 0)} 檔</div>
       </div>
       <div class="kpi-pill-card">
-        <div class="kpi-pill-label">今日多空方向分布（全具回測）</div>
+        <div class="kpi-pill-label">${escapeHtml(sessionPrefix)}多空方向分布（全具回測）</div>
         <div class="kpi-pill-value" style="font-size:18px;">
           <span class="up">做多 ${meta.long_dir_count || 0}</span> / <span class="down">做空 ${meta.short_dir_count || 0}</span>
         </div>
-        <div class="kpi-pill-sub">另含雙向條件 ${meta.dual_dir_count || 0} 檔｜共 ${meta.verified_count || 0} 檔達標</div>
+        <div class="kpi-pill-sub">依 ${escapeHtml(baseMd)} 收盤篩選｜含雙向 ${meta.dual_dir_count || 0} 檔・共 ${meta.verified_count || 0} 檔</div>
       </div>
       <div class="kpi-pill-card">
         <div class="kpi-pill-label">做空主力 / 做多主力池</div>
@@ -1409,7 +1484,23 @@ function renderDaytradeScreen() {
 
   const subEl = $("daytradeMetaSub");
   if (subEl) {
-    subEl.textContent = `資料時間 ${meta.fetched_at || "--"}（當沖統計 ${meta.twse_dt_date || "--"}）｜全數通過 3 年 60m / 60 日 5m 真實稅費回測，每檔標註明確多空方向`;
+    const updatedMdHm = (meta.fetched_at || "").length >= 16 ? meta.fetched_at.slice(5, 16) : (meta.fetched_at || "--");
+    if (isTodayTarget) {
+      subEl.textContent = `盤前早報｜資料基準：${baseDate} 前交易日收盤與官方當沖統計 → 適用今日 ${targetDate} 盤中操作｜更新 ${updatedMdHm}`;
+    } else {
+      subEl.textContent = `資料基準：${baseDate || "--"} 最近收盤與官方當沖統計（前盤資料）→ 適用次一交易日 ${targetDate || "下個開盤日"} 盤中操作｜更新 ${updatedMdHm}`;
+    }
+  }
+
+  const closeHead = $("daytradeCloseHead");
+  if (closeHead) {
+    closeHead.textContent = isTodayTarget ? `前收 (${baseMd})` : `基準收盤 (${baseMd})`;
+    closeHead.title = `資料基準日 ${baseDate || "--"} 收盤價與當日漲跌幅`;
+  }
+
+  const trigHead = $("daytradeTriggerHead");
+  if (trigHead) {
+    trigHead.textContent = `${sessionPrefix}盤中操作建議與觸發價`;
   }
 
   const tab = state.activeDaytradeTab || "top_picks";
@@ -1461,7 +1552,7 @@ function renderDaytradeScreen() {
           : "3年60分K(443筆)含稅費+21.3%、滑價壓測+9.6%、2024-2026全正";
         const pxTrig = isL3 ? r.panic_dn_trigger : (r.washout_dn_trigger || r.panic_dn_trigger);
         const pctTag = isL3 ? "-3.0%" : "-1.5%";
-        triggerHtml = `<div>恐慌開低 ≤ <strong class="mono">${fmtNum(pxTrig, 2)}</strong> (${pctTag}) 承接做多</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">${isL3 ? `近5日累跌 ${fmtSigned(r.ret_5d, 1, "%")}，急殺宣洩搶短線反彈` : `昨日重挫 ${fmtSigned(r.change_pct, 1, "%")}，開低洗盤承接反彈`}</div>`;
+        triggerHtml = `<div>恐慌開低 ≤ <strong class="mono">${fmtNum(pxTrig, 2)}</strong> (${pctTag}) 承接做多</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">${isL3 ? `近5日累跌 ${fmtSigned(r.ret_5d, 1, "%")}，急殺宣洩搶短線反彈` : `基準收盤重挫 ${fmtSigned(r.change_pct, 1, "%")}，開盤再殺洗盤承接反彈`}</div>`;
         riskHtml = `<div class="mono">-2.5% / +6.0%</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
       } else if (tab === "weak_orb_short") {
         dirHtml = dirPillHtml("SHORT", "做空");
@@ -1471,7 +1562,7 @@ function renderDaytradeScreen() {
         triggerHtml = `<div>跌破 09:15 前低且低於開盤價順勢空</div><div class="section-sub" style="font-size:11.5px;margin-top:2px;">空頭破 MA5/MA20；開盤不追大跌 (&gt;-4.5%)</div>`;
         riskHtml = `<div class="mono">+2.0% / 移停1.8%</div><div class="section-sub" style="font-size:11px;">13:20 平倉</div>`;
       } else {
-        // Default tab: top_picks (今日綜合推薦 多+空) — uses each stock's exact primary verified strategy & direction
+        // Default tab: top_picks (綜合推薦 多+空) — uses each stock's exact primary verified strategy & direction
         dirHtml = dirPillHtml(r.direction, r.direction_label);
         stratTitle = `${r.is_overheated_fade ? "🔥 " : ""}${r.primary_strategy || ""} ${r.strategy_name || ""}`.trim();
         stratPerf = r.strategy_backtest || "";

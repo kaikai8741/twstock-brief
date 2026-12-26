@@ -175,9 +175,10 @@ def build_rule_based_summary(briefing: dict[str, Any], mode: str = "postmarket")
         ]
         alert_count = sum(len(w.get("announcements", [])) for w in watchlist)
         alert_note = f"；共有 {alert_count} 則自選股重訊待留意" if alert_count else ""
+        focus_prefix = "前盤波動焦點：" if mode == "premarket" else "今日波動焦點："
         watchlist_bullet = {
             "topic": "自選股雷達",
-            "text": ("今日波動焦點：" + "、".join(w_parts) + alert_note + "。")
+            "text": (focus_prefix + "、".join(w_parts) + alert_note + "。")
             if w_parts
             else "自選股報價載入中。",
         }
